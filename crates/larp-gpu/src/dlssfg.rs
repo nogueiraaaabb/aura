@@ -282,13 +282,17 @@ pub fn ask(count: u32) -> u32 {
     wanted().1
 }
 
-/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR; `None`: the
-/// default, DLSS where it can generate, else FSR), from any thread at any
-/// time; taken at the title's next present.
+/// Asks for a generator (1 DLSS, 2 FSR, 3 MVFG, 4 DittoSR, 5 Intel XeSS;
+/// `None`: the default, DLSS where it can generate, else FSR), from any
+/// thread at any time; taken at the title's next present. XeSS is a swap
+/// chain made at the game's start ([`crate::xefg`]): picked, it generates
+/// from the next start, and MVFG generates until then or where it fails.
 pub fn ask_generator(which: Option<u32>) {
+    crate::xefg::pick(which == Some(5));
     ASKED_GENERATOR.store(
         match which {
             Some(n @ (1..=4)) => n,
+            Some(5) => 3,
             _ => 0,
         },
         Relaxed,
@@ -307,6 +311,9 @@ pub fn status() -> String {
     let asked = asked();
     if asked == 0 {
         return String::new();
+    }
+    if crate::xefg::picked() {
+        return "Intel XeSS frame generation starts at the game's next start (restart the game); until then MVFG generates.".to_owned();
     }
     if let Some(said) = crate::slfg::status() {
         return said;
