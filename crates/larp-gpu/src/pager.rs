@@ -282,6 +282,25 @@ fn lower_budget() {
             at.write_volatile(c[1]);
         }
     }
+    let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
+    if keep_pool() {
+        // The pool's own budget also admits the loads the categories' fit cannot give up: what
+        // finishes a save, the map, the phone, a cut. Lowered, those are refused for as long as
+        // the pool holds what it may not give back, and the title waits on them without end (a
+        // dark screen with the sound going on) or ends the game (its deadlock check). The pool
+        // is the title's count of streamed memory, not the card's: what goes to the card keeps
+        // the card-memory budget, and the categories lowered above still thin what streams.
+        tracing::info!(
+            "streamed memory: the title's pool stays at its own {} MB (LARP_STREAM_KEEP_POOL); its category \
+             budgets lowered for {} MB ({}), from {} MB to {} MB",
+            own >> 20,
+            asked >> 20,
+            source,
+            mb(0),
+            mb(1)
+        );
+        return;
+    }
     // SAFETY: the title's pool budget, as above.
     unsafe { (t.budget as *mut u64).write_volatile(asked) };
     BUDGET_FROM.store(from, Relaxed);
@@ -289,7 +308,6 @@ fn lower_budget() {
         OWN.store(own & !0xFFFF, Relaxed);
         LOWERED.store(asked, Relaxed);
     }
-    let mb = |i: usize| categories.iter().map(|c| format!("{:.1}", c[i] as f64 / 1048576.0)).collect::<Vec<_>>().join(", ");
     tracing::info!(
         "streamed memory: the title's pool budget lowered from {} MB to {} MB ({}), its category budgets from {} MB to {} MB",
         own >> 20,
@@ -459,6 +477,16 @@ fn loan(used: u64, asked: u64, budget: u64, ceiling: u64) -> Option<u64> {
 /// never up.
 fn repaid(budget: u64, lowered: u64, used: u64) -> u64 {
     budget.min(lowered.max(used.saturating_add(0xFFFF) & !0xFFFF))
+}
+
+/// Whether the title's pool keeps its own budget, only its categories lowered for the budget
+/// the launch asks for (`LARP_STREAM_KEEP_POOL`, on unless `0` or `off`; off lowers the pool
+/// too, with the loan in the streaming pause).
+fn keep_pool() -> bool {
+    !std::env::var("LARP_STREAM_KEEP_POOL").is_ok_and(|v| {
+        let v = v.trim();
+        v == "0" || v.eq_ignore_ascii_case("off")
+    })
 }
 
 /// Whether the budget is lent in the title's streaming pause

@@ -99,14 +99,24 @@ if (Test-Path -LiteralPath $buildFile) { Write-Host (Get-Content -LiteralPath $b
 Write-Host "game: $title, as an Xbox Series $(if ($SeriesS) { 'S' } else { 'X' })"
 Write-Host "options.ini: $($opt['frame_rate']) frames a second, stream budget $($opt['stream_budget'])"
 Write-Host "log:  $log"
-$p = Start-Process -FilePath (Join-Path $bin 'aura.exe') -ArgumentList $args_ -NoNewWindow -PassThru `
-    -RedirectStandardOutput $log -RedirectStandardError "$log.err"
+# O jogo escreve o log (cabecalho e linhas do jogo) direto num arquivo so, enquanto roda: se ele
+# travar e a janela for fechada, o logs\play.log ja tem tudo. / The game writes its whole log to one
+# file as it runs: if it hangs and the window is closed, logs\play.log already holds everything.
+$exe = Join-Path $bin 'aura.exe'
+$line = '"' + $exe + '" ' + ($args_ -join ' ') + ' > "' + $log + '" 2>&1'
+$p = Start-Process -FilePath $env:ComSpec -ArgumentList ('/d /s /c "' + $line + '"') -NoNewWindow -PassThru
 $null = $p.Handle
 # prioridade acima do normal para o processo do jogo
-try { $p.PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal } catch { }
+for ($i = 0; $i -lt 50; $i++) {
+    $game = Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id) AND Name='aura.exe'" -ErrorAction SilentlyContinue
+    if ($game) {
+        try { (Get-Process -Id $game.ProcessId).PriorityClass = [System.Diagnostics.ProcessPriorityClass]::AboveNormal } catch { }
+        break
+    }
+    if ($p.HasExited) { break }
+    Start-Sleep -Milliseconds 100
+}
 $p.WaitForExit()
-Get-Content "$log.err" | Add-Content $log
-Remove-Item -LiteralPath "$log.err"
 # guarda o log de cada execucao em logs\old / keeps each run's log in logs\old
 $old = Join-Path $logs 'old'
 New-Item -ItemType Directory -Force $old | Out-Null
@@ -114,4 +124,25 @@ $kept = Join-Path $old ("play-$modeName-" + (Get-Date -Format 'yyyyMMdd-HHmmss')
 Copy-Item -LiteralPath $log -Destination $kept
 Write-Host "log: $kept"
 Write-Host "exit $($p.ExitCode)"
+
+# Erros conhecidos, explicados / Known errors, explained
+$text = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+if ($text) {
+    $why = $null
+    if ($text -match '(?m)^build\s+unknown \(') {
+        $why = "A VERSAO DO SEU JOGO NAO E SUPORTADA: o AURA so funciona com a build b99f876b do game_scarlett_master.exe (veja a linha 'build' no log). Use os arquivos do jogo dessa build.`nYOUR GAME VERSION IS NOT SUPPORTED: AURA only runs build b99f876b of game_scarlett_master.exe (see the 'build' line in the log)."
+    } elseif ($text -match 'enhanced barriers') {
+        $why = "SUA PLACA NAO TEM UM RECURSO DO DIRECTX 12 QUE ESTA VERSAO EXIGE (enhanced barriers). RX 580 / RX 570: use a release 'AURA RX 580'. RX 5000, Vega, GTX 900 e GTX 1000 nao funcionam.`nYOUR CARD LACKS A DIRECTX 12 FEATURE THIS BUILD NEEDS (enhanced barriers). RX 580 / RX 570: use the 'AURA RX 580' release."
+    } elseif ($text -match 'host device: unsupported GPU' -or $p.ExitCode -eq 78) {
+        $why = "SUA PLACA NAO E SUPORTADA: o jogo precisa de mesh shaders e SV_Barycentrics (shader model 6.6). Funciona em NVIDIA GTX 16xx / RTX e AMD RX 6000 ou mais nova; GTX 900 e GTX 1000 (ex.: 1070 Ti, 1080 Ti) nao funcionam.`nYOUR CARD IS NOT SUPPORTED: the game needs mesh shaders and SV_Barycentrics (shader model 6.6): NVIDIA GTX 16xx / RTX or AMD RX 6000 and newer."
+    } elseif ($text -match '0x887A0005|device removed') {
+        $why = "A PLACA DE VIDEO PAROU DE RESPONDER (0x887A0005): rode fix-nvidia-crash-ADMIN.cmd como administrador (placas NVIDIA), atualize o driver e, se continuar, baixe stream_budget no options.ini (ex.: 1800).`nTHE VIDEO CARD STOPPED RESPONDING (0x887A0005): run fix-nvidia-crash-ADMIN.cmd as administrator (NVIDIA), update the driver, and if it goes on lower stream_budget in options.ini (as 1800)."
+    }
+    if ($why) {
+        Write-Host ''
+        Write-Host $why -ForegroundColor Yellow
+        "AURA launcher: $($why -replace "`n", ' / ')" | Add-Content -LiteralPath $log
+        "AURA launcher: $($why -replace "`n", ' / ')" | Add-Content -LiteralPath $kept
+    }
+}
 exit $p.ExitCode
