@@ -133,16 +133,17 @@ Write-Host "exit $($p.ExitCode)"
 
 # Erros conhecidos, explicados / Known errors, explained
 $text = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+if ($text) { $text = $text -replace '\x1b\[[0-9;]*m', '' }
 if ($text) {
     $why = $null
     if ($text -match '(?m)^build\s+unknown \(') {
         $why = "A VERSAO DO SEU JOGO NAO E SUPORTADA: o AURA so funciona com a build b99f876b do game_scarlett_master.exe (veja a linha 'build' no log). Use os arquivos do jogo dessa build.`nYOUR GAME VERSION IS NOT SUPPORTED: AURA only runs build b99f876b of game_scarlett_master.exe (see the 'build' line in the log)."
-    } elseif ($text -match 'enhanced barriers') {
-        $why = "SUA PLACA NAO TEM UM RECURSO DO DIRECTX 12 QUE ESTA VERSAO EXIGE (enhanced barriers). RX 580 / RX 570: use a release 'AURA RX 580'. RX 5000, Vega, GTX 900 e GTX 1000 nao funcionam.`nYOUR CARD LACKS A DIRECTX 12 FEATURE THIS BUILD NEEDS (enhanced barriers). RX 580 / RX 570: use the 'AURA RX 580' release."
-    } elseif ($text -match 'host device: unsupported GPU' -or $p.ExitCode -eq 78) {
-        $why = "SUA PLACA NAO E SUPORTADA: o jogo precisa de mesh shaders e SV_Barycentrics (shader model 6.6). Funciona em NVIDIA GTX 16xx / RTX e AMD RX 6000 ou mais nova; GTX 900 e GTX 1000 (ex.: 1070 Ti, 1080 Ti) nao funcionam.`nYOUR CARD IS NOT SUPPORTED: the game needs mesh shaders and SV_Barycentrics (shader model 6.6): NVIDIA GTX 16xx / RTX or AMD RX 6000 and newer."
+    } elseif ($text -match '(?m)^gpu\s+[^\r\n]*vendor 0x1002' -or ($text -notmatch '(?m)^gpu\s' -and $text -match 'vendor=0x1002')) {
+        $why = "ESTA E A VERSAO PARA NVIDIA E SUA PLACA E AMD. RX 6000 ou mais nova: baixe a release 'AURA AMD'. RX 580 / RX 570: baixe a release 'AURA RX 580'. RX 5000 e Vega nao funcionam.`nTHIS IS THE NVIDIA BUILD AND YOUR CARD IS AMD. RX 6000 and newer: get the 'AURA AMD' release. RX 580 / RX 570: get the 'AURA RX 580' release."
+    } elseif ($text -match 'enhanced barriers|host device: unsupported GPU' -or $p.ExitCode -eq 78) {
+        $why = "SUA PLACA NVIDIA NAO E SUPORTADA: o jogo precisa de mesh shaders e SV_Barycentrics (shader model 6.6), que so existem da GTX 16xx / RTX para cima. GTX 900 e GTX 1000 (1050, 1060, 1070, 1070 Ti, 1080 Ti...) nao funcionam. Se a sua e GTX 16xx ou RTX, atualize o driver da NVIDIA.`nYOUR NVIDIA CARD IS NOT SUPPORTED: the game needs mesh shaders and SV_Barycentrics (shader model 6.6), GTX 16xx / RTX and up. GTX 900 / GTX 1000 do not work. On a GTX 16xx or RTX, update the NVIDIA driver."
     } elseif ($text -match '0x887A0005|device removed') {
-        $why = "A PLACA DE VIDEO PAROU DE RESPONDER (0x887A0005): rode fix-nvidia-crash-ADMIN.cmd como administrador (placas NVIDIA), atualize o driver e, se continuar, baixe stream_budget no options.ini (ex.: 1800).`nTHE VIDEO CARD STOPPED RESPONDING (0x887A0005): run fix-nvidia-crash-ADMIN.cmd as administrator (NVIDIA), update the driver, and if it goes on lower stream_budget in options.ini (as 1800)."
+        $why = "A PLACA DE VIDEO PAROU DE RESPONDER (0x887A0005): rode fix-nvidia-crash-ADMIN.cmd como administrador, atualize o driver da NVIDIA, deixe a geracao de quadros desligada (F10) e, se continuar, baixe stream_budget no options.ini (ex.: 1800).`nTHE VIDEO CARD STOPPED RESPONDING (0x887A0005): run fix-nvidia-crash-ADMIN.cmd as administrator, update the NVIDIA driver, keep frame generation off (F10), and if it goes on lower stream_budget in options.ini (as 1800)."
     }
     if ($why) {
         Write-Host ''
