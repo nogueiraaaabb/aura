@@ -53,10 +53,10 @@ $env:LARP_SOFT_RT_MISS = '1'
 # --- Luz de interiores sem RT ---
 $env:LARP_RDNA1_AMBIENT = '0.65'
 $env:LARP_RDNA1_AMBIENT_SHADE = '1.0,0.6'
-$env:LARP_RDNA1_AMBIENT_REFLECT = '0.25'
-# --- Interiores: limite da nevoa clara e dos pontinhos brancos (particulas, vidro) ---
-$env:LARP_RDNA1_AMBIENT_AIR = '0.25'
-$env:LARP_RDNA1_AMBIENT_ALPHA = '1'
+$env:LARP_RDNA1_AMBIENT_REFLECT = '0.5'
+# --- Interiores: limite da nevoa clara (o limite das particulas/vidro fica desligado: 0) ---
+$env:LARP_RDNA1_AMBIENT_AIR = '0.5'
+$env:LARP_RDNA1_AMBIENT_ALPHA = '0'
 # --- CPU: instrucoes AMD do console viram codigo normal na 1a vez ---
 $env:LARP_SSE4A_PATCH = '1'
 $env:LARP_CLZERO_PATCH = '1'
@@ -66,15 +66,15 @@ $env:LARP_MWAITX_PATCH = '1'
 $env:LARP_WAIT_SPIN_US = '50'
 $env:LARP_FRAME_THREAD_PRIORITY = '1'
 $env:LARP_AUDIO_DECODE_THREAD = '1'
-# --- Shader novo: no maximo 6 ms de espera por frame em vez de travar ---
-$env:LARP_PIPELINE_WAIT_MS = '6'
+# --- Shader novo: no maximo 12 ms de espera por frame em vez de travar ---
+$env:LARP_PIPELINE_WAIT_MS = '12'
 # --- Geracao de frames DESLIGADA por enquanto: primeiro estabilizar ---
 # $env:LARP_XESS_FG = '2'
 # $env:LARP_XESS_PATH = Join-Path $bin 'xess'
 # --- Ritmo fixo de 20 fps reais (um frame atrasado nao encurta o proximo) ---
 $env:LARP_PACE_FPS = '20'
-# --- FPS estavel: distancia de detalhe automatica (meta 19-20.5 fps; min 0.15, max 0.75) ---
-$env:LARP_DYN_LOD = '19,20.5,0.15,0.75'
+# --- FPS estavel: distancia de detalhe automatica (meta 19-20.5 fps; min 0.25, max 0.75) ---
+$env:LARP_DYN_LOD = '19,20.5,0.25,0.75'
 $env:LARP_ALLOW_NO_RT = '1'
 $env:LARP_SHADER_REPLACE = Join-Path $bin 'shader-replace-softrt'
 # Optional: uncomment to enable MFGUnlocker (DLSS FG on RTX 30-series) or HDR10 output:
