@@ -63,14 +63,38 @@ use crate::ir::{EXEC, Inst, Program, Reg};
 mod plan;
 pub(crate) use plan::note;
 
+/// Whether this program may replace console BVH walks with host D3D12 ray queries.
+fn host_queries_allowed(software_rt: bool, listed: bool) -> bool {
+    !software_rt && listed
+}
+
 /// `p`, the program in `c`, with its sites substituted when it is listed in
 /// [`TABLE`] and every check passes; non-listed programs return `None` before
 /// entering [`plan`].
 pub fn substituted(c: &crate::Container, native: &crate::NativeProgram, p: &Program) -> Option<Program> {
-    if !listed(super::by_hash::hash(c)) {
+    // Host-query substitutions target D3D12 acceleration structures. In software mode there
+    // are no host structures: preserve the console's original BVH walks so bvh() lowers their
+    // node tests into ordinary DXIL operations over the title-owned structure memory.
+    if !host_queries_allowed(crate::soft_rt(), listed(super::by_hash::hash(c))) {
         return None;
     }
     plan::substituted(c, native, p)
+}
+
+#[cfg(test)]
+mod software_rt_tests {
+    use super::host_queries_allowed;
+
+    #[test]
+    fn software_rt_keeps_console_bvh_walks() {
+        assert!(!host_queries_allowed(true, true));
+    }
+
+    #[test]
+    fn hardware_rt_substitutes_only_listed_programs() {
+        assert!(host_queries_allowed(false, true));
+        assert!(!host_queries_allowed(false, false));
+    }
 }
 
 /// Whether the sites with a candidate body count their lanes, candidates, commits and hits

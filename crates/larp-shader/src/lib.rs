@@ -117,6 +117,7 @@ pub fn scoped_sources() -> &'static [&'static str] {
 /// DXIL validator wrapper, and the synthetic geometry shader `rect_list_gs`.
 pub fn aux_sources() -> &'static [&'static str] {
     &[
+        include_str!("emit/bary_gs.rs"),
         include_str!("emit/buffer_tests.rs"),
         include_str!("emit/host.rs"),
         include_str!("emit/rect.rs"),

@@ -24,7 +24,7 @@
 
 | Area | What it does |
 |---|---|
-| Software ray tracing | Runs on DXR 1.0 NVIDIA cards: ray walks always miss, and the 64 shaders those drivers refuse (error `0x80070057`) are left out |
+| Software ray tracing | Opt-in `LARP_SOFT_RT=1`: leaves the title's BVH builder and structures in title memory, and translates BVH node tests to ordinary DXIL (no DXR required). `LARP_SOFT_RT_MISS=1` is an explicit all-miss diagnostic fallback, not real tracing |
 | Interior lighting without RT | Ambient light for interiors; a sunlit window no longer floods a room, less indoor haze |
 | Frame pacing | 20 real fps on an exact grid with even pacing (a late frame never shortens the next). Frame generation is included but off for now (stability first) |
 | Dynamic detail distance | Object detail distance follows the real frame rate to hold 20 fps |
@@ -49,7 +49,7 @@
 
 | Área | O que faz |
 |---|---|
-| Ray tracing em software | Roda em placas NVIDIA DXR 1.0: os raios sempre "erram" e os 64 shaders que esses drivers recusam (erro `0x80070057`) ficam de fora |
+| Ray tracing em software | Opcional com `LARP_SOFT_RT=1`: mantém o construtor BVH e as estruturas do título na memória do jogo, traduzindo os testes dos nós BVH para DXIL comum (sem DXR). `LARP_SOFT_RT_MISS=1` força todos os raios a falharem como diagnóstico |
 | Luz de interiores sem RT | Luz ambiente nos interiores; janela ao sol não estoura mais a sala, menos névoa dentro de casa |
 | Ritmo de frames | 20 fps reais numa grade exata com ritmo uniforme (um frame atrasado não encurta o próximo). A geração de frames vem incluída mas desligada por enquanto (primeiro estabilizar) |
 | Distância de detalhe dinâmica | A distância de detalhe dos objetos acompanha o FPS real para segurar 20 fps |
@@ -82,3 +82,26 @@ AURA is not affiliated with any of the projects above. / O AURA não tem víncul
 
 ## License / Licença
 [GPL-3.0-or-later](LICENSE).
+
+## GTX 970 / Maxwell 2.0 compatibility status
+
+The experimental `gtx970-software-raytracing` branch now has a software-RT routing fix:
+with `LARP_SOFT_RT=1`, it leaves the title's original `XboxBvhBuilder` and BVH data
+in title memory, and keeps the translated `image_bvh_intersect_ray` /
+`image_bvh64_intersect_ray` node tests instead of substituting host-DXR ray queries.
+`LARP_SOFT_RT_MISS=1` still deliberately forces every ray to miss and is a diagnostic
+fallback, not real tracing.
+
+This software-RT path has **not** yet been compiled or verified on a physical GTX 970.
+The branch still requires host `SV_Barycentrics` and D3D12 mesh shaders at shader model
+6.6. There is no compute-based mesh/amplification-shader or barycentric fallback yet, and
+the translated shader/binding path is built around newer D3D12 shader capabilities.
+`LARP_SOFT_RT=1` does not bypass those requirements. Consequently, this branch is
+**not yet a working GTX 970 build**. Do not remove the capability check until the
+compute fallback is implemented and validated; doing so would only turn a clear startup
+error into pipeline-creation or draw failures.
+
+The target design for mesh-shader emulation is to lower mesh/task work to compute,
+write bounded vertex/index and indirect-argument buffers, then issue conventional
+indexed/indirect draws while preserving group barriers, payloads, culling, output limits,
+and per-primitive data. This is not implemented yet.

@@ -388,6 +388,17 @@ mod pipeline_residency_tests {
 /// memory functions are detoured; else no import is touched (a detour placed runs the function
 /// as it was), and nothing builds the title's structures.
 fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
+    // In software mode the title's original builder must populate its own BVH in title memory.
+    // The shader translator already lowers image_bvh_intersect_ray /
+    // image_bvh64_intersect_ray to ordinary DXIL node tests, so do not detour the builder
+    // into the host-DXR path (which would otherwise suppress the title's structures).
+    if larp_shader::soft_rt() {
+        tracing::info!(
+            "LARP_SOFT_RT: preserving XboxBvhBuilder and title-owned BVH memory; ray walks use the translated DXIL node-intersection path"
+        );
+        return Ok(());
+    }
+
     use larp_hle::bvh;
     const DLL: &str = "xboxbvhbuilder";
     const PREBUILD: &str = "?GetRaytracingAccelerationStructurePrebuildInfo@XboxBvhBuilder@@";
@@ -415,9 +426,6 @@ fn bvh_builder(image: &larp_loader::LoadedImage, hash: &str) -> Result<()> {
             console_prebuild = original.unwrap_or(0);
         }
         tracing::debug!("hook: {symbol} (host ray tracing)");
-    }
-    if larp_shader::soft_rt() {
-        tracing::warn!("LARP_SOFT_RT: ray tracing in software: the walks are emulated, no structures are built");
     }
     bvh::now_hooked(console_prebuild);
     Ok(())
