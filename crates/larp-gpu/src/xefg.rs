@@ -142,10 +142,38 @@ struct Api {
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
 static VERSION: OnceLock<String> = OnceLock::new();
 
-/// The multiplier asked for (`LARP_XESS_FG`: 2 to 4; anything else: off).
+/// XeSS picked as the frame generator in the settings (F10 or `settings.ini`'s `frame_generator = xess`).
+static PICKED: AtomicBool = AtomicBool::new(false);
+/// The multiplier as it stood when the swap chain was made: fixed for the run from then on.
+static FROZEN: OnceLock<u32> = OnceLock::new();
+
+/// Picks XeSS (or another generator) as the frame generator, from the settings.
+pub(crate) fn pick(on: bool) {
+    PICKED.store(on, Relaxed);
+}
+
+/// XeSS is picked in the settings.
+pub(crate) fn picked() -> bool {
+    PICKED.load(Relaxed)
+}
+
+/// The multiplier asked for now: `LARP_XESS_FG` (2 to 4), else, with XeSS picked in the settings, the frame
+/// generation setting's (2x to 4x); anything else: off.
+fn live() -> u32 {
+    static ENV: OnceLock<u32> = OnceLock::new();
+    let env = *ENV.get_or_init(|| std::env::var("LARP_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0));
+    if env > 0 {
+        return env;
+    }
+    match crate::dlssfg::asked_count() {
+        n if n > 0 && picked() => (n + 1).clamp(2, 4),
+        _ => 0,
+    }
+}
+
+/// The multiplier of this run (fixed once the swap chain is made; 0: off).
 fn asked() -> u32 {
-    static ASKED: OnceLock<u32> = OnceLock::new();
-    *ASKED.get_or_init(|| std::env::var("LARP_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0))
+    FROZEN.get().copied().unwrap_or_else(live)
 }
 
 /// XeSS frame generation is asked for in this run (the upscaler dispatch then gathers its inputs).
@@ -339,7 +367,7 @@ pub(crate) fn swap_chain(
     hwnd: HWND,
     desc: &DXGI_SWAP_CHAIN_DESC1,
 ) -> Option<IDXGISwapChain3> {
-    if !on() {
+    if *FROZEN.get_or_init(live) == 0 {
         return None;
     }
     let api = api()?;
