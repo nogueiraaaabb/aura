@@ -75,8 +75,8 @@ $env:LARP_PIPELINE_WAIT_MS = '12'
 # --- Geracao de frames DESLIGADA por enquanto: primeiro estabilizar ---
 # $env:LARP_XESS_FG = '2'
 # $env:LARP_XESS_PATH = Join-Path $bin 'xess'
-# --- Ritmo fixo de 20 fps reais (um frame atrasado nao encurta o proximo) ---
-$env:LARP_PACE_FPS = '20'
+# --- FPS livre. Para travar num ritmo fixo (ex.: 20 fps reais), tire o # da linha abaixo ---
+# $env:LARP_PACE_FPS = '20'
 # --- FPS estavel: distancia de detalhe automatica (meta 19-20.5 fps; min 0.25, max 0.75) ---
 $env:LARP_DYN_LOD = '19,20.5,0.25,0.75'
 $env:LARP_ALLOW_NO_RT = '1'
