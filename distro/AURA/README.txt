@@ -12,12 +12,6 @@ NVIDIA CARDS ONLY. AMD cards (e.g. RX 580) do not work.
 No game files are included. / Nenhum arquivo do jogo incluso.
 
 PT-BR
-REQUISITOS
-- Jogo: game_scarlett_master.exe da build b99f876b (outra versao do jogo nao abre: o aura.cmd avisa).
-- Placa: NVIDIA GTX 16xx / RTX (AMD RX 6000 ou mais nova: use a release AMD). GTX 900 e GTX 1000 (1070, 1080 Ti...)
-  e RX 5000 / Vega nao funcionam. RX 580 / 570: use a release AURA RX 580.
-- Se o jogo travar ou fechar, mande o logs\play.log (agora ele fica completo mesmo fechando a janela).
-
 ATUALIZAR DA v1.0.0 OU v1.0.1 PARA A v1.0.2 (sem baixar tudo de novo)
 1. Feche o jogo.
 2. Baixe o zip UPDATE da release e extraia por cima da sua pasta AURA (substituir tudo).
@@ -35,12 +29,6 @@ INSTALAR DO ZERO
 Logs: logs\play.log, e cada execucao em logs\old.
 
 EN
-REQUIREMENTS
-- Game: game_scarlett_master.exe build b99f876b (other game versions do not start: aura.cmd says so).
-- Card: NVIDIA GTX 16xx / RTX (AMD RX 6000 and newer: use the AMD release). GTX 900 / GTX 1000 and RX 5000 / Vega
-  do not work. RX 580 / 570: use the AURA RX 580 release.
-- If the game hangs or closes, send logs\play.log (now complete even if you close the window).
-
 UPDATE FROM v1.0.0 OR v1.0.1 TO v1.0.2 (no full download)
 1. Close the game.
 2. Download the UPDATE zip from the release and extract it over your AURA folder (replace all).
