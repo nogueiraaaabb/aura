@@ -51,7 +51,7 @@ $env:LARP_FSR_PATH = Join-Path $bin 'fsr'
 $env:LARP_DS_TRIGGERS = '1'
 $env:LARP_PROMPTS = 'auto'
 $env:LARP_TRAINER = '1'
-# --- GTX 1660 (DXR tier 1.0): ray tracing em software, raios sempre 'erram' ---
+# --- ray tracing em software, raios sempre 'erram' ---
 $env:LARP_SOFT_RT = '1'
 $env:LARP_SOFT_RT_MISS = '1'
 # --- Luz de interiores sem RT ---
@@ -127,16 +127,19 @@ Write-Host "exit $($p.ExitCode)"
 
 # Erros conhecidos, explicados / Known errors, explained
 $text = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+if ($text) { $text = $text -replace '\x1b\[[0-9;]*m', '' }
 if ($text) {
     $why = $null
     if ($text -match '(?m)^build\s+unknown \(') {
         $why = "A VERSAO DO SEU JOGO NAO E SUPORTADA: o AURA so funciona com a build b99f876b do game_scarlett_master.exe (veja a linha 'build' no log). Use os arquivos do jogo dessa build.`nYOUR GAME VERSION IS NOT SUPPORTED: AURA only runs build b99f876b of game_scarlett_master.exe (see the 'build' line in the log)."
+    } elseif ($text -match '(?m)^gpu\s+[^\r\n]*vendor 0x10de' -or ($text -notmatch '(?m)^gpu\s' -and $text -match 'vendor=0x10de')) {
+        $why = "ESTA E A VERSAO PARA AMD E SUA PLACA E NVIDIA: baixe a release 'AURA' (NVIDIA).`nTHIS IS THE AMD BUILD AND YOUR CARD IS NVIDIA: get the 'AURA' (NVIDIA) release."
     } elseif ($text -match 'enhanced barriers') {
-        $why = "SUA PLACA NAO TEM UM RECURSO DO DIRECTX 12 QUE ESTA VERSAO EXIGE (enhanced barriers). RX 580 / RX 570: use a release 'AURA RX 580'. RX 5000, Vega, GTX 900 e GTX 1000 nao funcionam.`nYOUR CARD LACKS A DIRECTX 12 FEATURE THIS BUILD NEEDS (enhanced barriers). RX 580 / RX 570: use the 'AURA RX 580' release."
+        $why = "SUA PLACA AMD NAO TEM UM RECURSO DO DIRECTX 12 QUE ESTA VERSAO EXIGE (enhanced barriers). RX 580 / RX 570 / RX 480 / RX 590: baixe a release 'AURA RX 580'. RX 5000 e Vega nao funcionam. Se a sua e RX 6000 ou mais nova, atualize o driver AMD Adrenalin.`nYOUR AMD CARD LACKS A DIRECTX 12 FEATURE THIS BUILD NEEDS (enhanced barriers). RX 580 / 570 / 480 / 590: get the 'AURA RX 580' release. RX 5000 and Vega do not work. On an RX 6000 or newer, update the AMD Adrenalin driver."
     } elseif ($text -match 'host device: unsupported GPU' -or $p.ExitCode -eq 78) {
-        $why = "SUA PLACA NAO E SUPORTADA: o jogo precisa de mesh shaders e SV_Barycentrics (shader model 6.6). Funciona em NVIDIA GTX 16xx / RTX e AMD RX 6000 ou mais nova; GTX 900 e GTX 1000 (ex.: 1070 Ti, 1080 Ti) nao funcionam.`nYOUR CARD IS NOT SUPPORTED: the game needs mesh shaders and SV_Barycentrics (shader model 6.6): NVIDIA GTX 16xx / RTX or AMD RX 6000 and newer."
+        $why = "SUA PLACA AMD NAO E SUPORTADA: o jogo precisa de mesh shaders e SV_Barycentrics (shader model 6.6), que so existem da RX 6000 para cima. RX 5000 e Vega nao funcionam; RX 580 / RX 570: release 'AURA RX 580'.`nYOUR AMD CARD IS NOT SUPPORTED: the game needs mesh shaders and SV_Barycentrics (shader model 6.6), RX 6000 and up. RX 5000 and Vega do not work; RX 580 / 570: 'AURA RX 580' release."
     } elseif ($text -match '0x887A0005|device removed') {
-        $why = "A PLACA DE VIDEO PAROU DE RESPONDER (0x887A0005): rode fix-nvidia-crash-ADMIN.cmd como administrador (placas NVIDIA), atualize o driver e, se continuar, baixe stream_budget no options.ini (ex.: 1800).`nTHE VIDEO CARD STOPPED RESPONDING (0x887A0005): run fix-nvidia-crash-ADMIN.cmd as administrator (NVIDIA), update the driver, and if it goes on lower stream_budget in options.ini (as 1800)."
+        $why = "A PLACA DE VIDEO PAROU DE RESPONDER (0x887A0005): atualize o driver AMD Adrenalin, deixe a geracao de quadros desligada (F10) e, se continuar, baixe stream_budget no options.ini (ex.: 1800).`nTHE VIDEO CARD STOPPED RESPONDING (0x887A0005): update the AMD Adrenalin driver, keep frame generation off (F10), and if it goes on lower stream_budget in options.ini (as 1800)."
     }
     if ($why) {
         Write-Host ''
