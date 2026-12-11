@@ -1,4 +1,4 @@
-(EXPERIMENTAL) AURA PARA AMD v1.0.2
+(EXPERIMENTAL) AURA PARA AMD v1.0.3
 ===================================
 
 ISTO E APENAS UM EXPERIMENTO para tentar rodar o AURA em placas AMD.
@@ -13,7 +13,7 @@ NAO FUNCIONA: RX 580, RX 570, RX 5000, Vega (o driver delas nao tem o
 recurso do DirectX 12 que o jogo exige; o jogo fecha em segundos).
 
 PT-BR
-ATUALIZAR DA v1.0.0 OU v1.0.1 PARA A v1.0.2 (sem baixar tudo de novo)
+ATUALIZAR DA v1.0.0, v1.0.1 OU v1.0.2 PARA A v1.0.3 (sem baixar tudo de novo)
 1. Feche o jogo.
 2. Baixe o zip UPDATE da release e extraia por cima da sua pasta AURA (substituir tudo).
    Troca o aura.exe, o launcher, options.ini, README e o settings.ini (F10).
@@ -27,11 +27,15 @@ INSTALAR DO ZERO
    shaders para a sua placa (demora, uma vez). Nao feche antes de 100%.
 4. OPCIONAL: save pronto na pasta save-pronto. Copie save-pronto\0009000000000001
    para AURA\data\7952987A\saves (feche o jogo antes; faca backup do seu save).
-A geracao de frames vem desligada na v1.0.1 (primeiro estabilizar).
+A geracao de frames vem desligada: ligue no F10 ("Geracao de quadros" 2x);
+desligar no F10 desliga na hora.
+v1.0.3: a compilacao das pipelines na primeira abertura usa mais nucleos
+(16 em PCs de 32 GB de RAM) e nao repete shaders.
+RAM + arquivo de paginacao precisam somar 32 GB ou mais (o aura.cmd avisa).
 Logs: logs\play.log.
 
 EN
-UPDATE FROM v1.0.0 OR v1.0.1 TO v1.0.2 (no full download)
+UPDATE FROM v1.0.0, v1.0.1 OR v1.0.2 TO v1.0.3 (no full download)
 1. Close the game.
 2. Download the UPDATE zip from the release and extract it over your AURA folder (replace all).
    It replaces aura.exe, the launcher, options.ini, README and settings.ini (F10).
@@ -42,7 +46,9 @@ UPDATE FROM v1.0.0 OR v1.0.1 TO v1.0.2 (no full download)
 AMD cards. Player-tested on an RX 7600 only. Radeon RX 6000 or newer only; RX 580,
 RX 5000 and Vega do not work. Extract the whole zip, run configure.cmd
 (path to game_scarlett_master.exe), then aura.cmd. Send logs\play.log
-if it fails.
+if it fails. v1.0.3: the first start compiles pipelines on more cores
+(16 on 32 GB PCs) without compiling a shader twice; frame generation is
+off, turn it on and off in F10. RAM + page file must add up to 32 GB+.
 
 bin\xess: frame generation files, see bin\xess\LICENSE.txt.
 GPL-3.0-or-later. No game files are included.
