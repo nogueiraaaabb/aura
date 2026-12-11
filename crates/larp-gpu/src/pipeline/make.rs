@@ -2077,7 +2077,24 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
 /// the memory lets ([`memory_cap`]). The title draws its menu and nothing
 /// else then, and the workers stay below its threads' priority.
 fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
-    logical.clamp(2, 24).min(memory_cap(ram_gib)).max(default_workers_for(logical, ram_gib))
+    logical.clamp(2, 24).min(hold_memory_cap(ram_gib)).max(default_workers_for(logical, ram_gib))
+}
+
+/// The most workers a PC's memory lets compile at once while the title is
+/// held at its menu: a step above [`memory_cap`], as the title then holds
+/// its menu's memory and nothing more. A 16 GB PC with 16 threads made the
+/// 83,073 listed pipelines in 44 minutes with 4 (AURA, 11/12): the workers
+/// were busy the whole time, the processor at a quarter of its threads.
+fn hold_memory_cap(ram_gib: Option<u64>) -> usize {
+    match ram_gib {
+        Some(gb) if gb <= 12 => 4,
+        Some(gb) if gb <= 16 => 6,
+        Some(gb) if gb <= 24 => 8,
+        Some(gb) if gb <= 32 => 16,
+        Some(gb) if gb <= 64 => 20,
+        Some(_) => 24,
+        None => 8,
+    }
 }
 
 /// Whether worker `index` leaves: one of those only the hold has
@@ -2837,10 +2854,12 @@ mod tests {
     #[test]
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
         assert_eq!(hold_workers_for(12, Some(31)), 12);
-        assert_eq!(hold_workers_for(12, Some(15)), 4);
-        assert_eq!(hold_workers_for(12, Some(23)), 6);
-        assert_eq!(hold_workers_for(16, Some(31)), 12);
-        assert_eq!(hold_workers_for(32, Some(63)), 16);
+        assert_eq!(hold_workers_for(12, Some(15)), 6);
+        assert_eq!(hold_workers_for(16, Some(15)), 6);
+        assert_eq!(hold_workers_for(12, Some(11)), 4);
+        assert_eq!(hold_workers_for(12, Some(23)), 8);
+        assert_eq!(hold_workers_for(16, Some(31)), 16);
+        assert_eq!(hold_workers_for(32, Some(63)), 20);
         assert_eq!(hold_workers_for(64, Some(255)), 24);
         assert_eq!(hold_workers_for(1, None), 2);
         for (logical, ram) in [(1, None), (4, Some(7)), (12, Some(31)), (32, Some(127)), (128, Some(15))] {

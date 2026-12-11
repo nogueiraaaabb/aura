@@ -159,9 +159,20 @@ pub(crate) fn picked() -> bool {
 
 /// The multiplier asked for now: `LARP_XESS_FG` (2 to 4), else, with XeSS picked in the settings, the frame
 /// generation setting's (2x to 4x); anything else: off.
-fn live() -> u32 {
+fn env_asked() -> u32 {
     static ENV: OnceLock<u32> = OnceLock::new();
-    let env = *ENV.get_or_init(|| std::env::var("LARP_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0));
+    *ENV.get_or_init(|| std::env::var("LARP_XESS_FG").ok().and_then(|v| v.trim().trim_end_matches(['x', 'X']).parse().ok()).filter(|n| (2..=4).contains(n)).unwrap_or(0))
+}
+
+/// Generation is wanted at this frame: frame generation is not off in the settings (F10 or `settings.ini`), and,
+/// where the settings rather than `LARP_XESS_FG` asked for XeSS, XeSS is still the generator picked. Intel's swap
+/// chain stays for the run (it is made at the start); off, it presents the title's frames as they are.
+pub(crate) fn wanted_now() -> bool {
+    crate::dlssfg::asked_count() > 0 && (env_asked() > 0 || picked())
+}
+
+fn live() -> u32 {
+    let env = env_asked();
     if env > 0 {
         return env;
     }
@@ -465,6 +476,11 @@ pub(crate) fn tag(list: &ID3D12GraphicsCommandList, hudless: &ID3D12Resource, hu
         set_enabled(api, r, false);
         return;
     };
+    if !wanted_now() {
+        // Switched off in F10 (or another generator picked): the frame is presented as it is.
+        set_enabled(api, r, false);
+        return;
+    }
     let want = (if input.depth_inverted { INIT_INVERTED_DEPTH } else { 0 })
         | (if input.vectors_jittered { INIT_JITTERED_MV } else { 0 })
         | (if input.vectors_at_output { INIT_HIGH_RES_MV } else { 0 });
