@@ -105,14 +105,22 @@ struct Gov {
     start: Option<Instant>,
     frames: u32,
     changes: u32,
+    /// The window's frame times (ms): its median decides, so the long
+    /// frames of a camera cut or a load inside the window do not.
+    times: Vec<f32>,
 }
+
+/// The lowest scale the governor holds, whatever `min` says: under 0.5 the
+/// title's characters fall to their coarsest models (and vanish in
+/// cutscenes) and streamed models arrive late (as the NVIDIA build).
+const FLOOR: f32 = 0.5;
 
 static GOV: Mutex<Option<Gov>> = Mutex::new(None);
 
 fn parse(text: &str) -> Option<Config> {
     let v: Vec<f32> = text.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [low, high, min, max] = v.as_slice() else { return None };
-    let c = Config { low: *low, high: *high, min: *min, max: *max };
+    let c = Config { low: *low, high: *high, min: min.max(FLOOR), max: max.max(FLOOR) };
     (c.low > 1.0 && c.high > c.low && c.min >= 0.01 && c.max >= c.min && c.max <= 4.0).then_some(c)
 }
 
@@ -135,10 +143,10 @@ fn config() -> Option<Config> {
 /// The next scale given the one now and the frame rate measured.
 fn step(c: Config, was: f32, fps: f32) -> f32 {
     if fps < c.low {
-        let k = if fps < c.low - 3.0 { 0.75 } else { 0.87 };
+        let k = if fps < c.low - 3.0 { 0.87 } else { 0.93 };
         (was * k).max(c.min)
     } else if fps > c.high {
-        (was * 1.05).min(c.max)
+        (was * 1.08).min(c.max)
     } else {
         was
     }
@@ -148,21 +156,30 @@ fn dyn_lod_tick() {
     let Some(c) = config() else { return };
     let now = Instant::now();
     let mut slot = GOV.lock().unwrap_or_else(|e| e.into_inner());
-    let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, changes: 0 });
-    let gap = g.last.is_none_or(|last| now.duration_since(last) > GAP);
+    let g = slot.get_or_insert_with(|| Gov { scale: c.max, last: None, start: None, frames: 0, changes: 0, times: Vec::new() });
+    let since = g.last.map(|last| now.duration_since(last));
+    let gap = since.is_none_or(|d| d > GAP);
     g.last = Some(now);
     if gap {
         g.start = Some(now);
         g.frames = 0;
+        g.times.clear();
         return;
     }
     g.frames += 1;
+    if let Some(d) = since {
+        g.times.push(d.as_secs_f32() * 1000.0);
+    }
     let start = *g.start.get_or_insert(now);
     let elapsed = now.duration_since(start);
     if elapsed < WINDOW {
         return;
     }
-    let fps = g.frames as f32 / elapsed.as_secs_f32();
+    let mean_fps = g.frames as f32 / elapsed.as_secs_f32();
+    g.times.sort_by(f32::total_cmp);
+    let median_ms = g.times.get(g.times.len() / 2).copied().unwrap_or(0.0);
+    let fps = if median_ms > 0.0 { 1000.0 / median_ms } else { mean_fps };
+    g.times.clear();
     g.start = Some(now);
     g.frames = 0;
     let was = g.scale;
@@ -203,15 +220,17 @@ mod tests {
 
     #[test]
     fn dyn_lod_config_and_steps() {
+        // min and max are held at the floor at least.
         let c = parse("14,15,0.05,0.5").unwrap();
-        assert_eq!(c, Config { low: 14.0, high: 15.0, min: 0.05, max: 0.5 });
+        assert_eq!(c, Config { low: 14.0, high: 15.0, min: 0.5, max: 0.5 });
         assert!(parse("15,14,0.05,0.5").is_none());
         assert!(parse("14,15").is_none());
-        assert!((step(c, 0.5, 13.0) - 0.435).abs() < 1e-4);
-        assert!((step(c, 0.5, 10.0) - 0.375).abs() < 1e-4);
-        assert_eq!(step(c, 0.06, 5.0), 0.05);
-        assert_eq!(step(c, 0.5, 20.0), 0.5);
-        assert!((step(c, 0.2, 16.0) - 0.21).abs() < 1e-4);
-        assert_eq!(step(c, 0.3, 14.5), 0.3);
+        let c = parse("15,19,0.5,0.75").unwrap();
+        assert!((step(c, 0.75, 14.0) - 0.6975).abs() < 1e-4);
+        assert!((step(c, 0.75, 10.0) - 0.6525).abs() < 1e-4);
+        assert_eq!(step(c, 0.52, 5.0), 0.5);
+        assert_eq!(step(c, 0.75, 25.0), 0.75);
+        assert!((step(c, 0.6, 20.0) - 0.648).abs() < 1e-4);
+        assert_eq!(step(c, 0.6, 17.0), 0.6);
     }
 }
