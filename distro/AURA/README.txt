@@ -30,7 +30,7 @@ INSTALAR DO ZERO
 A geracao de frames vem desligada: ligue no F10 ("Geracao de quadros" 2x);
 desligar no F10 desliga na hora.
 v1.0.3: a compilacao das pipelines na primeira abertura usa mais nucleos
-(16 em PCs de 32 GB de RAM) e nao repete shaders.
+(ate 16 em PCs de 32 GB de RAM) e nao repete shaders.
 RAM + arquivo de paginacao precisam somar 32 GB ou mais (o aura.cmd avisa).
 Logs: logs\play.log.
 
@@ -47,7 +47,7 @@ AMD cards. Player-tested on an RX 7600 only. Radeon RX 6000 or newer only; RX 58
 RX 5000 and Vega do not work. Extract the whole zip, run configure.cmd
 (path to game_scarlett_master.exe), then aura.cmd. Send logs\play.log
 if it fails. v1.0.3: the first start compiles pipelines on more cores
-(16 on 32 GB PCs) without compiling a shader twice; frame generation is
+(up to 16 on 32 GB PCs) without compiling a shader twice; frame generation is
 off, turn it on and off in F10. RAM + page file must add up to 32 GB+.
 
 bin\xess: frame generation files, see bin\xess\LICENSE.txt.
