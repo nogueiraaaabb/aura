@@ -469,6 +469,49 @@ fn keep_drawn_pipelines_enabled() -> bool {
     })
 }
 
+/// Below this much Windows commit headroom (RAM and page file left) the extra
+/// pipeline workers, all but the first two, take no more work until it is
+/// back over [`COMMIT_RESUME_BYTES`]: each compile takes the driver's memory,
+/// and a PC with a small page file ran out of it at the menu (AURA, 11/12).
+const COMMIT_PAUSE_BYTES: u64 = 2 << 30;
+const COMMIT_RESUME_BYTES: u64 = 3 << 30;
+/// How often the extra workers look at the headroom: the sample walks the
+/// system's processes, too slow for every pipeline.
+const COMMIT_PAUSE_SAMPLE: Duration = Duration::from_millis(250);
+
+static COMMIT_PAUSED: AtomicBool = AtomicBool::new(false);
+
+/// Whether the extra workers wait now ([`COMMIT_PAUSE_BYTES`]).
+fn commit_paused() -> bool {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let paused = COMMIT_PAUSED.load(Ordering::Relaxed);
+    {
+        let Ok(mut last) = LAST.try_lock() else { return paused };
+        if last.is_some_and(|at| at.elapsed() < COMMIT_PAUSE_SAMPLE) {
+            return paused;
+        }
+        *last = Some(Instant::now());
+    }
+    let Some(commit) = SystemCommit::sample() else { return paused };
+    let now = commit_pause_next(paused, commit.headroom());
+    if now != paused {
+        COMMIT_PAUSED.store(now, Ordering::Relaxed);
+        tracing::info!(
+            paused = now,
+            headroom_mib = commit.headroom() >> 20,
+            limit_mib = commit.limit >> 20,
+            "pipelines: the extra workers {} (Windows commit headroom; raise the page file if this repeats)",
+            if now { "wait, under 2 GiB of RAM and page file left" } else { "go on, over 3 GiB left again" }
+        );
+    }
+    now
+}
+
+/// [`commit_paused`]'s step: paused below 2 GiB, going on again over 3 GiB.
+fn commit_pause_next(paused: bool, headroom: u64) -> bool {
+    if paused { headroom < COMMIT_RESUME_BYTES } else { headroom < COMMIT_PAUSE_BYTES }
+}
+
 fn drawn_commit_headroom_low(headroom_bytes: u64) -> bool {
     headroom_bytes < DRAWN_LOW_COMMIT_HEADROOM_BYTES
 }
@@ -2450,6 +2493,10 @@ fn spawn_worker_slot(hold_role: Option<(usize, usize)>) -> bool {
                 WORKERS.fetch_sub(1, Ordering::Relaxed);
                 return;
             }
+            if slot >= 2 && commit_paused() {
+                std::thread::sleep(COMMIT_PAUSE_SAMPLE);
+                continue;
+            }
             let asked = Instant::now();
             let p = next(slot);
             // A draw asked for it before this worker took it: raised from the
@@ -3364,6 +3411,11 @@ mod tests {
     #[test]
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
         assert_eq!(hold_workers_for(12, Some(31)), 12);
+        // The extra workers wait under 2 GiB of commit left, go on over 3.
+        assert!(super::commit_pause_next(false, 1 << 30));
+        assert!(!super::commit_pause_next(false, 2 << 30));
+        assert!(super::commit_pause_next(true, (5 << 29) - 1));
+        assert!(!super::commit_pause_next(true, 3 << 30));
         assert_eq!(hold_workers_for(12, Some(15)), 6);
         assert_eq!(hold_workers_for(16, Some(15)), 6);
         assert_eq!(hold_workers_for(12, Some(11)), 4);
