@@ -54,12 +54,10 @@ $env:LARP_TRAINER = '1'
 # --- ray tracing em software, raios sempre 'erram' ---
 $env:LARP_SOFT_RT = '1'
 $env:LARP_SOFT_RT_MISS = '1'
-# --- Luz de interiores sem RT ---
-$env:LARP_RDNA1_AMBIENT = '0.65'
-$env:LARP_RDNA1_AMBIENT_SHADE = '1.0,0.6'
-$env:LARP_RDNA1_AMBIENT_REFLECT = '0.5'
-# --- Interiores: limite da nevoa clara (o limite das particulas/vidro fica desligado: 0) ---
-$env:LARP_RDNA1_AMBIENT_AIR = '0.5'
+# --- Luz de interiores sem RT: a mesma da v1.0.0 (a da 1.0.1/1.0.2 deixava neon e nevoa nos interiores) ---
+$env:LARP_RDNA1_AMBIENT = '0.85'
+$env:LARP_RDNA1_AMBIENT_SHADE = '0.85,0.35'
+$env:LARP_RDNA1_AMBIENT_REFLECT = '1.0'
 $env:LARP_RDNA1_AMBIENT_ALPHA = '0'
 # --- CPU: instrucoes AMD do console viram codigo normal na 1a vez ---
 $env:LARP_SSE4A_PATCH = '1'
@@ -72,18 +70,29 @@ $env:LARP_FRAME_THREAD_PRIORITY = '1'
 $env:LARP_AUDIO_DECODE_THREAD = '1'
 # --- Shader novo: no maximo 12 ms de espera por frame em vez de travar ---
 $env:LARP_PIPELINE_WAIT_MS = '12'
-# --- Geracao de frames DESLIGADA por enquanto: primeiro estabilizar ---
-# $env:LARP_XESS_FG = '2'
-# $env:LARP_XESS_PATH = Join-Path $bin 'xess'
+# --- Geracao de frames: escolha no F10 (Gerador de quadros: xess, mvfg ou fsr; Geracao de quadros: off ou 2x) ---
+$env:LARP_XESS_PATH = Join-Path $bin 'xess'
 # --- FPS livre. Para travar num ritmo fixo (ex.: 20 fps reais), tire o # da linha abaixo ---
 # $env:LARP_PACE_FPS = '20'
-# --- FPS estavel: distancia de detalhe automatica (meta 19-20.5 fps; min 0.25, max 0.75) ---
-$env:LARP_DYN_LOD = '19,20.5,0.25,0.75'
+# --- FPS estavel: distancia de detalhe automatica (meta 15-19 fps reais; min 0.5, max 0.75) ---
+# (na 1.0.1/1.0.2 era 19-20.5 com min 0.25: o detalhe ficava sempre no minimo, personagens "Playmobil")
+$env:LARP_DYN_LOD = '15,19,0.5,0.75'
 $env:LARP_ALLOW_NO_RT = '1'
 $env:LARP_SHADER_REPLACE = Join-Path $bin 'shader-replace-softrt'
 # Optional: uncomment to enable MFGUnlocker (DLSS FG on RTX 30-series) or HDR10 output:
 # $env:LARP_MFG_UNLOCKER = '1'
 # $env:LARP_HDR = '1'
+
+# Memoria: RAM + arquivo de paginacao abaixo de 32 GB fecha o jogo ou deixa texturas sem carregar.
+try {
+    $os = Get-CimInstance Win32_OperatingSystem
+    $commitGb = [math]::Round($os.TotalVirtualMemorySize / 1MB)
+    if ($commitGb -lt 32) {
+        Write-Warning ("AURA: RAM + arquivo de paginacao = $commitGb GB. O jogo precisa de 32 GB ou mais (40 recomendado): " +
+            "aumente o arquivo de paginacao (Sistema > Sobre > Configuracoes avancadas > Desempenho > Memoria virtual). " +
+            "RAM + page file = $commitGb GB; the game needs 32 GB or more (40 recommended): raise the page file.")
+    }
+} catch { }
 
 $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null

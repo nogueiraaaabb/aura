@@ -303,6 +303,12 @@ pub fn ask_generator(which: Option<u32>) {
 /// asked for, and which generator generates; empty while none is asked for.
 pub fn status() -> String {
     if crate::xefg::presents() {
+        if asked() == 0 {
+            return String::new();
+        }
+        if !crate::xefg::wanted_now() {
+            return "Intel XeSS frame generation is off; another generator takes over at the game's next start (restart the game).".to_owned();
+        }
         return match crate::xefg::status() {
             Some((version, shown)) => format!("Intel XeSS {version} {shown}x generates (LARP_XESS_FG); these entries count in a run without it."),
             None => "Intel XeSS frame generation (LARP_XESS_FG); these entries count in a run without it.".to_owned(),
