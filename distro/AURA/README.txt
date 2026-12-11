@@ -1,4 +1,4 @@
-AURA v1.0.2 - Windows NVIDIA
+AURA v1.0.3 - Windows NVIDIA
 
 SOMENTE PLACAS NVIDIA. Placas AMD (ex.: RX 580) nao funcionam.
 NVIDIA CARDS ONLY. AMD cards (e.g. RX 580) do not work.
@@ -12,12 +12,18 @@ NVIDIA CARDS ONLY. AMD cards (e.g. RX 580) do not work.
 No game files are included. / Nenhum arquivo do jogo incluso.
 
 PT-BR
-ATUALIZAR DA v1.0.0 OU v1.0.1 PARA A v1.0.2 (sem baixar tudo de novo)
+ATUALIZAR DA v1.0.0, v1.0.1 OU v1.0.2 PARA A v1.0.3 (sem baixar tudo de novo)
 1. Feche o jogo.
 2. Baixe o zip UPDATE da release e extraia por cima da sua pasta AURA (substituir tudo).
    Troca o aura.exe, o launcher, options.ini, README e o settings.ini (F10).
-   Seus saves (data\7952987A\saves) e o cache nao sao tocados.
-3. Abra o aura.cmd normalmente.
+   Seus saves (data\7952987A\saves) nao sao tocados.
+3. Abra o aura.cmd normalmente. Na v1.0.3 os shaders sao preparados de novo UMA vez
+   (correcao de objetos pretos/piscando na NVIDIA): espere o contador chegar a 100%.
+
+GERACAO DE QUADROS: no F10, "Gerador de quadros" (xess, mvfg...) e "Geracao de quadros"
+(off ou 2x). Desligar no F10 agora desliga na hora.
+MEMORIA: RAM + arquivo de paginacao precisam somar 32 GB ou mais (40 recomendado);
+o aura.cmd avisa se for menos.
 
 INSTALAR DO ZERO
 1. Extraia o zip inteiro numa pasta sua (nao abra os arquivos de dentro do WinRAR).
@@ -29,12 +35,18 @@ INSTALAR DO ZERO
 Logs: logs\play.log, e cada execucao em logs\old.
 
 EN
-UPDATE FROM v1.0.0 OR v1.0.1 TO v1.0.2 (no full download)
+UPDATE FROM v1.0.0, v1.0.1 OR v1.0.2 TO v1.0.3 (no full download)
 1. Close the game.
 2. Download the UPDATE zip from the release and extract it over your AURA folder (replace all).
    It replaces aura.exe, the launcher, options.ini, README and settings.ini (F10).
-   Your saves (data\7952987A\saves) and the cache are not touched.
-3. Open aura.cmd as usual.
+   Your saves (data\7952987A\saves) are not touched.
+3. Open aura.cmd as usual. v1.0.3 prepares the shaders again ONCE (fix for black or
+   flickering objects on NVIDIA): wait for the counter to reach 100%.
+
+FRAME GENERATION: in F10, "Frame generator" (xess, mvfg...) and "Frame generation"
+(off or 2x). Turning it off in F10 now turns it off at once.
+MEMORY: RAM + page file must add up to 32 GB or more (40 recommended); aura.cmd
+warns when it is less.
 
 FRESH INSTALL
 1. Extract the whole zip to a folder of yours (do not run files from inside WinRAR).
@@ -47,4 +59,4 @@ Logs: logs\play.log, and each run in logs\old.
 
 bin\xess: frame generation files, see bin\xess\LICENSE.txt.
 
-GPL-3.0-or-later. Source: https://github.com/nogueiraaaabb/aura (tag v1.0.2).
+GPL-3.0-or-later. Source: https://github.com/nogueiraaaabb/aura (tag v1.0.3).
