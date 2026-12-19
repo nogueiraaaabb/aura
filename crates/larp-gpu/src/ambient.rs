@@ -570,7 +570,6 @@ float3 seen(int2 p, float2 size) {
 
 #ifdef KEEP
 RWTexture2D<float3> radiance : register(u0);
-[RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void keep(uint3 at : SV_DispatchThreadID) {
     uint w, h;
@@ -594,7 +593,6 @@ void keep(uint3 at : SV_DispatchThreadID) {
     }
     cells[at.y * CX + at.x] = float4(sum / 25.0, 1.0);
 }
-[RootSignature(RS)]
 [numthreads(1, 1, 1)]
 void mean() {
     float3 sum = 0;
@@ -617,7 +615,6 @@ void mean() {
 #endif
 
 #ifdef PLACE
-[RootSignature(RS)]
 [numthreads(8, 4, 1)]
 void place(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
@@ -627,7 +624,6 @@ void place(uint3 at : SV_DispatchThreadID) {
 #endif
 
 #ifdef GATHER
-[RootSignature(RS)]
 [numthreads(8, 2, 1)]
 void gather(uint3 at : SV_DispatchThreadID) {
     // The CPU can record a keep ahead of a gather that executes first.
@@ -672,7 +668,6 @@ RWTexture3D<float3> scattered : register(u0);
 // lesser of the room's light and the surface's in that direction, so a room
 // mean raised by a menu, a lamp or the outdoors before cannot fill a dark
 // interior with a milky veil (old GitHub #1395).
-[RootSignature(RS)]
 [numthreads(8, 8, 2)]
 void clear_air(uint3 at : SV_DispatchThreadID) {
     uint w, h, d;
@@ -706,7 +701,6 @@ RWTexture2D<float3> reflected : register(u0);
 // the points around send along the reflected direction, as `raise` takes it
 // along the normal; `level` is the share, `constant` the share of the
 // title's sky kept, made no brighter than that.
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void reflect_light(uint3 at : SV_DispatchThreadID) {
     uint w, h;
@@ -764,7 +758,6 @@ RWTexture2D<float3> reflected : register(u0);
 // light the points around the surface seen there hold, whatever its
 // direction, and the room's slow mean before any point was gathered.
 // `level` and `constant` as above.
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void bound_light(uint3 at : SV_DispatchThreadID) {
     uint w, h;
@@ -803,7 +796,6 @@ uint pack(float3 c) {
     uint3 m = min(uint3(c * scale + 0.5), 511u);
     return m.r | (m.g << 9) | (m.b << 18) | (uint(e) << 27);
 }
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void raise(uint3 at : SV_DispatchThreadID) {
     float2 size = float2(width, height);
@@ -967,21 +959,53 @@ unsafe impl Send for Pass {}
 unsafe impl Sync for Pass {}
 
 fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -> windows::core::Result<Pass> {
-    let mut root: Option<ID3D12RootSignature> = None;
-    let mut pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
+    // The root signature is made here rather than embedded in the shaders
+    // with `[RootSignature(...)]`: Wine compiles the HLSL with its
+    // vkd3d-shader front end, whose compiled blob vkd3d-proton's
+    // `CreateRootSignature` refuses (`0x80004005`), which took the whole
+    // stand-in away at the first pass and left the indirect light dark.
+    // The parameters are the five the macro `RS` wrote: constants b0, the
+    // SRV t0 table, the UAV u0 table and the UAVs u1, u2.
+    let root = {
+        let srv = D3D12_DESCRIPTOR_RANGE {
+            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SRV,
+            NumDescriptors: 1,
+            BaseShaderRegister: 0,
+            RegisterSpace: 0,
+            OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+        };
+        let uav = D3D12_DESCRIPTOR_RANGE {
+            RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+            NumDescriptors: 1,
+            BaseShaderRegister: 0,
+            RegisterSpace: 0,
+            OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+        };
+        let table = |range: &D3D12_DESCRIPTOR_RANGE| D3D12_ROOT_PARAMETER {
+            ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+            Anonymous: D3D12_ROOT_PARAMETER_0 {
+                DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: range },
+            },
+            ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+        };
+        let params = [
+            crate::host::root_param_constants(0, 16),
+            table(&srv),
+            table(&uav),
+            crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 1),
+            crate::host::root_param_descriptor(D3D12_ROOT_PARAMETER_TYPE_UAV, 2),
+        ];
+        crate::host::root_signature_from_params(device, &params)?
+    };
+    let pipeline = |part: &str, entry| -> windows::core::Result<ID3D12PipelineState> {
         let code = crate::host::compile(&format!("#define {part}\n#define HOLD {:?}\n{SOURCE}", hold()), entry, s!("cs_5_1"))?;
-        // SAFETY: the root signature is inside the shader; plain creations.
-        unsafe {
-            if root.is_none() {
-                root = Some(device.CreateRootSignature(0, &code)?);
-            }
-            let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: std::mem::transmute_copy(&root),
-                CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
-                ..Default::default()
-            };
-            device.CreateComputePipelineState(&desc)
-        }
+        let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+            pRootSignature: unsafe { std::mem::transmute_copy(&root) },
+            CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+            ..Default::default()
+        };
+        // SAFETY: the root signature and the compiled shader live through the call; plain creation.
+        unsafe { device.CreateComputePipelineState(&desc) }
     };
     let keep = pipeline("KEEP", s!("keep"))?;
     let mean = pipeline("KEEP", s!("mean"))?;
@@ -995,7 +1019,7 @@ fn make(device: &ID3D12Device, buffer: impl Fn(u64) -> Option<ID3D12Resource>) -
         .ok();
     let made = |bytes| buffer(bytes).ok_or_else(windows::core::Error::empty);
     Ok(Pass {
-        root: root.ok_or_else(windows::core::Error::empty)?,
+        root,
         keep,
         mean,
         place,
@@ -1115,7 +1139,6 @@ uint pack(float3 c) {
     }
     return (uint(exponent + 15) << 27) | m.r | (m.g << 9) | (m.b << 18);
 }
-[RootSignature(RS)]
 [numthreads(8, 8, 1)]
 void neutral(uint3 at : SV_DispatchThreadID) {
     if (at.x >= width || at.y >= height) return;
@@ -1130,16 +1153,30 @@ struct NeutralPass {
 
 fn make_neutral(device: &ID3D12Device) -> windows::core::Result<NeutralPass> {
     let code = crate::host::compile(NEUTRAL_SOURCE, s!("neutral"), s!("cs_5_1"))?;
-    // SAFETY: the shader contains its root signature; the code lives through creation.
-    unsafe {
-        let root: ID3D12RootSignature = device.CreateRootSignature(0, &code)?;
-        let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-            pRootSignature: std::mem::transmute_copy(&root),
-            CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
-            ..Default::default()
-        };
-        Ok(NeutralPass { root, pipeline: device.CreateComputePipelineState(&desc)? })
-    }
+    // As in [`make`]: the root signature is not embedded in the shader.
+    let range = D3D12_DESCRIPTOR_RANGE {
+        RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_UAV,
+        NumDescriptors: 1,
+        BaseShaderRegister: 0,
+        RegisterSpace: 0,
+        OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND,
+    };
+    let table = D3D12_ROOT_PARAMETER {
+        ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+        Anonymous: D3D12_ROOT_PARAMETER_0 {
+            DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE { NumDescriptorRanges: 1, pDescriptorRanges: &range },
+        },
+        ShaderVisibility: D3D12_SHADER_VISIBILITY_ALL,
+    };
+    let root = crate::host::root_signature_from_params(device, &[crate::host::root_param_constants(0, 3), table])?;
+    let desc = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+        pRootSignature: unsafe { std::mem::transmute_copy(&root) },
+        CS: D3D12_SHADER_BYTECODE { pShaderBytecode: code.as_ptr().cast(), BytecodeLength: code.len() },
+        ..Default::default()
+    };
+    // SAFETY: the root signature and the compiled shader live through the call; plain creation.
+    let pipeline = unsafe { device.CreateComputePipelineState(&desc) }?;
+    Ok(NeutralPass { root, pipeline })
 }
 
 /// Replaces only the diffuse probe UAV, before materials and the UI are composed.
