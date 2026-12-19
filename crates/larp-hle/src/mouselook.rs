@@ -53,7 +53,11 @@ const HUD_SHOP_MENU: u32 = 0x4ce0_2008;
 const DEFAULT_SENS: f32 = 0.0015;
 /// Counts older than this when the look runs again are dropped: the
 /// cameras did not run (a map, a cut-scene), and the camera must not jump.
-const STALE_US: u64 = 100_000;
+/// It also has to clear a slow frame: at 9-11 fps a frame is 87-112 ms and a
+/// heavy scene reaches 180 ms, so 100 ms dropped the counts of every frame
+/// slower than 10 fps and the camera froze then jumped. 400 ms still drops
+/// what a menu, map or cut-scene leaves behind (those gaps are seconds).
+const STALE_US: u64 = 400_000;
 /// If `look_pull` has not run for this long while captured in-world, the title
 /// has locked the gameplay camera (e.g. hotwiring, lockpicking, fishing).
 const MINIGAME_LOCK_US: u64 = 250_000;
@@ -125,6 +129,8 @@ static RAW_WINDOW: AtomicUsize = AtomicUsize::new(0);
 /// once-per-frame `PeekMessageA` pump. Cleared for good if another component
 /// takes the mouse's raw input from it (see [`raw_mouse_still_ours`]).
 static RAW_THREAD_ACTIVE: AtomicBool = AtomicBool::new(false);
+/// When the stale drop was last reported, us (`STALE_US` diagnostics).
+static STALE_REPORT_US: AtomicU64 = AtomicU64::new(0);
 /// The raw-input thread's timer (on its own window) and period for checking it
 /// still owns the mouse's raw input.
 const RAW_OWNER_TIMER: usize = 1;
@@ -354,8 +360,24 @@ fn take_delta(block: usize, engine_ms: u32, scale: [f32; 2]) -> (i32, i32) {
         || RIGHT_STICK_OVERRIDE.load(Ordering::Relaxed)
         || STICK_ROUTED.load(Ordering::Relaxed)
         || radial_wheel_active()
-        || now.saturating_sub(last) > STALE_US
     {
+        discard_raw();
+        return (0, 0);
+    }
+    let gap = now.saturating_sub(last);
+    if gap > STALE_US {
+        // A slow frame is not a cut-scene: say so when it happens, at most
+        // once every two seconds, so a report shows whether it still does.
+        let said = STALE_REPORT_US.load(Ordering::Relaxed);
+        if now.saturating_sub(said) > 2_000_000 && STALE_REPORT_US.compare_exchange(
+            said, now, Ordering::Relaxed, Ordering::Relaxed).is_ok()
+        {
+            tracing::warn!(
+                gap_ms = gap / 1000,
+                stale_ms = STALE_US / 1000,
+                "mouse aiming: dropped the counts of a slow frame (over the stale limit): the camera did not run or the frame was slow"
+            );
+        }
         discard_raw();
         return (0, 0);
     }
