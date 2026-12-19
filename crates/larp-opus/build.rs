@@ -53,7 +53,12 @@ fn main() {
         panic!("libopus: no sources at {} (set LARP_OPUS_SRC)", root.display());
     }
     let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
-    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc");
+    // clang-cl on an MSVC target needs the SSE4.1 flags like clang does: MSVC's
+    // intrinsic headers enable those features by themselves, clang's do not.
+    let clang_cl = std::env::var("CC_x86_64_pc_windows_msvc")
+        .map(|c| c.to_ascii_lowercase().contains("clang"))
+        .unwrap_or(false);
+    let msvc = std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") && !clang_cl;
     let x86 = arch == "x86_64";
 
     let mut common: Vec<PathBuf> = Vec::new();
