@@ -1,0 +1,193 @@
+<Window x:Class="AuraSettings.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="AURA Settings Manager" Height="700" Width="850"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource WindowBackgroundBrush}"
+        Foreground="{DynamicResource ForegroundBrush}">
+    <Grid Margin="20">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <StackPanel Grid.Row="0" Margin="0,0,0,15">
+            <TextBlock Text="AURA Graphics Settings" FontSize="24" FontWeight="Bold" Foreground="{DynamicResource AccentBrush}"/>
+            <TextBlock Text="Configure performance, upscaler, and visual quality options. Frame rate is locked at 30 FPS." 
+                       FontSize="13" Foreground="{DynamicResource SubtextBrush}" Margin="0,5,0,0"/>
+        </StackPanel>
+
+        <!-- Settings Content -->
+        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Margin="0,0,0,15">
+            <StackPanel>
+                
+                <!-- Resolution & Scaling Group -->
+                <GroupBox Header="Display &amp; Scaling" Style="{DynamicResource GroupBoxStyle}" Margin="0,0,0,15">
+                    <StackPanel Margin="10">
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Resolution" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbResolution" Height="28">
+                                <ComboBoxItem Content="1920x1080"/>
+                                <ComboBoxItem Content="1280x720"/>
+                                <ComboBoxItem Content="2560x1440"/>
+                                <ComboBoxItem Content="3840x2160"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Draw Scale" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbDrawScale" Height="28">
+                                <ComboBoxItem Content="50%"/>
+                                <ComboBoxItem Content="75%"/>
+                                <ComboBoxItem Content="100%"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </GroupBox>
+
+                <!-- Upscaler Group -->
+                <GroupBox Header="Upscaler &amp; Sharpening" Style="{DynamicResource GroupBoxStyle}" Margin="0,0,0,15">
+                    <StackPanel Margin="10">
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Upscaler Type" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbUpscaler" Height="28">
+                                <ComboBoxItem Content="fsr"/>
+                                <ComboBoxItem Content="dlss"/>
+                                <ComboBoxItem Content="xess"/>
+                                <ComboBoxItem Content="off"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Upscaler Mode" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbUpscalerMode" Height="28">
+                                <ComboBoxItem Content="performance"/>
+                                <ComboBoxItem Content="balanced"/>
+                                <ComboBoxItem Content="quality"/>
+                                <ComboBoxItem Content="ultra quality"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Upscaler Sharpening" VerticalAlignment="Center"/>
+                            <TextBox Grid.Column="1" x:Name="TxtSharpening" Text="0.6" Height="28" VerticalContentAlignment="Center" Padding="5,0"/>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Frame Generation" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbFrameGeneration" Height="28">
+                                <ComboBoxItem Content="off"/>
+                                <ComboBoxItem Content="on"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </GroupBox>
+
+                <!-- Visuals & Quality Group -->
+                <GroupBox Header="Quality &amp; Ray Tracing" Style="{DynamicResource GroupBoxStyle}">
+                    <StackPanel Margin="10">
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="TAA Level" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbTaa" Height="28">
+                                <ComboBoxItem Content="0"/>
+                                <ComboBoxItem Content="1"/>
+                                <ComboBoxItem Content="2"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="Texture Quality" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbTextureQuality" Height="28">
+                                <ComboBoxItem Content="low"/>
+                                <ComboBoxItem Content="medium"/>
+                                <ComboBoxItem Content="high"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="RT Directional Shadows" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbRtDirShadows" Height="28">
+                                <ComboBoxItem Content="off"/>
+                                <ComboBoxItem Content="low"/>
+                                <ComboBoxItem Content="medium"/>
+                                <ComboBoxItem Content="high"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="RT Local Shadows" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbRtLocalShadows" Height="28">
+                                <ComboBoxItem Content="off"/>
+                                <ComboBoxItem Content="low"/>
+                                <ComboBoxItem Content="medium"/>
+                                <ComboBoxItem Content="high"/>
+                            </ComboBox>
+                        </Grid>
+
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="200"/>
+                                <ColumnDefinition Width="*"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="BVH Quality" VerticalAlignment="Center"/>
+                            <ComboBox Grid.Column="1" x:Name="CbBvhQuality" Height="28">
+                                <ComboBoxItem Content="low"/>
+                                <ComboBoxItem Content="medium"/>
+                                <ComboBoxItem Content="high"/>
+                            </ComboBox>
+                        </Grid>
+                    </StackPanel>
+                </GroupBox>
+
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- Footer Actions -->
+        <DockPanel Grid.Row="2" LastChildFill="False">
+            <Button Content="Reload Settings" x:Name="BtnReload" Click="BtnReload_Click" Width="120" Height="32" DockPanel.Dock="Left"/>
+            <Button Content="Save Settings" x:Name="BtnSave" Click="BtnSave_Click" Width="140" Height="32" DockPanel.Dock="Right" Background="{DynamicResource AccentBrush}" Foreground="White" FontWeight="Bold"/>
+        </DockPanel>
+    </Grid>
+</Window>
