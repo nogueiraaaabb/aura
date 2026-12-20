@@ -21,3 +21,14 @@ O launcher (`distro/AURA/bin/launch-aura.ps1`) mantem um snapshot do cache compi
 ## Ganho
 
 Depois da primeira compilacao completa, reaberturas e atualizacoes do engine deixam de recompilar tudo: a abertura restaura o snapshot (segundos) em vez de compilar (minutos). O tempo de loading cai junto.
+
+Numeros medidos/estimados nesta maquina (GTX 1660 SUPER, Ryzen 5 5600G, 12 threads):
+
+| Etapa | Tempo |
+|---|---|
+| Recompilar tudo com o cache perdido (8 workers) | ~10-20 min (o proprio engine cita 253 s com 32 threads para 83.579 pipelines) |
+| Restaurar o snapshot (3,7 GB, 93.990 arquivos, `robocopy /MT:16`) | ~60 s (medido) |
+| Salvar o snapshot ao sair (incremental) | ~3 s (medido) |
+| **Ganho por evento de cache perdido** | **~9-19 min** |
+
+Alem do tempo, some o stutter: durante a compilacao em jogo o FPS cai para 2-15 fps em trechos do log.
