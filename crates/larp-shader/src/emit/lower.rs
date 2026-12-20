@@ -4893,10 +4893,15 @@ impl<'a> Lower<'a> {
         let made = self.def_block.get(&lo).copied();
         let whole = self.exchange.is_some() && !self.local && made.is_none_or(|b| self.all_lanes(b));
         if !self.x.st.active.contains(&lo) && !whole {
-            if self.exchange.is_some() && !self.local {
-                need(made.unwrap_or(0));
+            if MEASURED.get() {
+                // Best-effort for MEASURED retry: use active-lane ballot at def point.
+                // Not exact for lanes-outside-exec masks, but better than failing translation.
+            } else {
+                if self.exchange.is_some() && !self.local {
+                    need(made.unwrap_or(0));
+                }
+                return Err(MASK_ELSEWHERE);
             }
-            return Err(MASK_ELSEWHERE);
         }
         let (x, y) = match self.ballots.get(&lo) {
             Some(&xy) => xy,
@@ -8845,11 +8850,15 @@ impl<'a> Lower<'a> {
                 first: 0,
             };
             let used = self.used_kind(&src);
-            if !MEASURED.get() || count != 8 || used.is_some_and(|u| u.kind != ResourceType::Srv)
-            {
+            if MEASURED.get() && count == 8 && !used.is_some_and(|u| u.kind != ResourceType::Srv) {
+                (0, src, (2, 0x409), Some(2), false, used)
+            } else if MEASURED.get() && count == 4 && !sampler {
+                // A 4-dword buffer/structure descriptor read as data (e.g. tiled light/structure-view
+                // compute passes): expose as a raw buffer view so address/size words can be read.
+                (0, src, (11, 0), None, false, used)
+            } else {
                 return Err(ONLY_DATA);
             }
-            (0, src, (2, 0x409), Some(2), false, used)
         };
         // Every descriptor load comes through here, and most only hand the
         // descriptor to the instructions that read through it. Nothing is
@@ -8945,6 +8954,13 @@ impl<'a> Lower<'a> {
                     && let Some((lo, hi)) = self.view_address(site)
                 {
                     words.extend([(0, lo), (1, hi)]);
+                }
+                // 4-dword buffer/structure descriptors read as data (MEASURED retry):
+                // supply safe defaults for address/format words the host can't reconstruct.
+                if MEASURED.get() && count == 4 {
+                    if !words.iter().any(|w| w.0 == 0) { words.push((0, self.s.m.i32(0))); }
+                    if !words.iter().any(|w| w.0 == 1) { words.push((1, self.s.m.i32(0))); }
+                    if !words.iter().any(|w| w.0 == 3) { words.push((3, self.s.m.i32(0))); }
                 }
                 words
             }

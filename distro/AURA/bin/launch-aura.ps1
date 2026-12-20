@@ -58,22 +58,16 @@ $env:LARP_SOFT_RT_MISS = '1'
 # Sem RT por hardware o miss de reflexo era descartado e deixava reflexos corrompidos (verde/rosa).
 # O log sugere LARP_RAYMISS_KEEP=1 para manter o miss program ativo como fallback.
 $env:LARP_RAYMISS_KEEP = '1'
-# --- Luz sem RT (do Darner, por TrustNo1): luz estimada pela propria imagem, nevoa limitada,
-#     reflexo sem ceu dentro de casa, luz nos espelhos.
-#     Ajuste: fallback LIGADO em nivel baixo e NEUTRO (sem ceu/specular/fill) para nao deixar
-#     interiores pretos/"sol estourado + fog" quando o ambient e totalmente desligado, mas sem
-#     voltar o tom cinza/metalico nas sombras. SKY/SPECULAR/FILL/MIRROR = 0 (causavam lavagem).
-#     Diagnostico: -NoAmbient desliga (pode gerar quadrados/artefatos em interiores).
-if ($NoAmbient) { $ambientLevel = '0.0'; $ambientAlpha = '0' } else { $ambientLevel = '0.10'; $ambientAlpha = '1' }
-$env:LARP_AMBIENT = $ambientLevel
-$env:LARP_AMBIENT_AIR = '0.0'
-$env:LARP_AMBIENT_ALPHA = $ambientAlpha
-$env:LARP_MIRROR_AMBIENT = '0'
-$env:LARP_AMBIENT_SPECULAR = '0'
-$env:LARP_AMBIENT_SPECULAR_FILL = '0'
-$env:LARP_AMBIENT_SKY = '0.0'
-# Sem contorno verde ou arco-iris no mato perto da agua
-$env:LARP_AMBIENT_CHROMA_SCRUB = '1'
+# --- Luz sem RT: o engine preenche a iluminacao indireta pelos LARP_RDNA1_AMBIENT*
+#     (GI dinamica: radiancia da cena, ar volumetrico limitado, reflexo que erra limitado).
+#     Os LARP_AMBIENT* antigos nao existem mais neste engine.
+#     Diagnostico: -NoAmbient desliga a GI (interiores voltam a ficar pretos).
+if ($NoAmbient) { $rdna1Ambient = '0' } else { $rdna1Ambient = '0.85' }
+$env:LARP_RDNA1_AMBIENT = $rdna1Ambient
+$env:LARP_RDNA1_AMBIENT_AIR = '1.5'
+$env:LARP_RDNA1_AMBIENT_ALPHA = '1.0'
+# 1.0 (e nao 1.5) segura o estouro de brilho ao mexer a camera em superficies espelhadas.
+$env:LARP_RDNA1_AMBIENT_REFLECT = '1.0'
 # --- Grade da cena: sombras do sol nos interiores, ceu na sombra da rua, minimo de luz nos quartos.
 #     Ligada em todos os processadores; ate 12 threads o motor usa uma versao mais leve. voxel_grid = off desliga
 $grid = $opt['voxel_grid']
