@@ -37,6 +37,37 @@ if ($opt['stream_budget'] -notmatch '^(default|[1-9][0-9]{0,6})$') {
     throw "${ini}: stream_budget is default or a number of MB (as 2000), not $($opt['stream_budget'])"
 }
 
+# --- Cache aquecido: compila uma vez e restaura depois, sem recompilar (cache-warm).
+#     O snapshot so e salvo quando o jogo sai normalmente e so e restaurado se estiver
+#     completo (complete.txt): cache de sessao interrompida pode ter shader pela metade.
+$warm = Join-Path $here 'cache-warm'
+function Count-Files([string]$p) {
+    if (-not (Test-Path $p)) { return 0 }
+    return @(Get-ChildItem $p -Recurse -File -Force -ErrorAction SilentlyContinue).Count
+}
+function Copy-Tree([string]$src, [string]$dst) {
+    if (-not (Test-Path $src)) { return }
+    New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    robocopy $src $dst /E /MT:16 /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    if ($LASTEXITCODE -ge 8) { Write-Warning "robocopy falhou ($LASTEXITCODE) ao copiar $src" }
+}
+function Restore-Warm {
+    if (-not (Test-Path (Join-Path $warm 'complete.txt'))) { return $false }
+    $have = Count-Files (Join-Path $env:LARP_CACHE_DIR 'shaders')
+    $want = Count-Files (Join-Path $warm 'shaders')
+    if ($want -eq 0 -or $have -ge $want) { return $false }
+    Write-Host 'AURA: restaurando shaders/pipelines ja compilados (cache aquecido)...'
+    foreach ($d in 'shaders', 'pipelines') { Copy-Tree (Join-Path $warm $d) (Join-Path $env:LARP_CACHE_DIR $d) }
+    return $true
+}
+function Save-Warm {
+    if (-not (Test-Path (Join-Path $env:LARP_CACHE_DIR 'shaders'))) { return }
+    Remove-Item (Join-Path $warm 'complete.txt') -Force -ErrorAction SilentlyContinue
+    foreach ($d in 'shaders', 'pipelines') { Copy-Tree (Join-Path $env:LARP_CACHE_DIR $d) (Join-Path $warm $d) }
+    Set-Content -Path (Join-Path $warm 'complete.txt') -Value 'ok' -NoNewline
+    Write-Host 'AURA: cache aquecido salvo.'
+}
+
 # Only these switches: none taken over from the shell this is started in.
 Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item "env:$($_.Name)" }
 $env:LARP_CACHE_DIR = Join-Path $here 'cache'
@@ -104,6 +135,8 @@ $logs = Join-Path $here 'logs'
 New-Item -ItemType Directory -Force $env:LARP_CACHE_DIR, $env:LARP_DATA_DIR, $logs | Out-Null
 $log = Join-Path $logs 'play.log'
 Set-Location $here
+# Restaura shaders/pipelines ja compilados quando o cache esta vazio (sem recompilar).
+[void](Restore-Warm)
 $args_ = @('run', "`"$title`"", '--execute')
 if ($SeriesS) { $args_ += @('--console', 'series-s') }
 if ($opt['stream_budget'] -ne 'default') { $args_ += @('--stream-budget', $opt['stream_budget']) }
@@ -138,6 +171,8 @@ New-Item -ItemType Directory -Force $old | Out-Null
 $kept = Join-Path $old ("play-$modeName-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 Copy-Item -LiteralPath $log -Destination $kept
 Write-Host "log: $kept"
+# Guarda o que foi compilado (so se o jogo saiu normalmente) para as proximas nao recompilarem.
+if ($p.ExitCode -eq 0) { Save-Warm }
 Write-Host "exit $($p.ExitCode)"
 
 # Erros conhecidos, explicados / Known errors, explained
