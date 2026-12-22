@@ -42,6 +42,12 @@
 //! ours or the title's own translate them is tried and chosen while the
 //! title runs ([`adapt`]).
 //!
+//! Left unset, it is on only where the processor has cores to spare (more
+//! than 8 logical processors): on 4C/8T and smaller the translating threads
+//! oversubscribe the cores and the submitting thread waits for them
+//! (`thin_wait_ms`) while streaming runs, so the title translates its own
+//! lists as in 1.0.x. `LARP_DEFER_LISTS=1` / `auto` turns it on anyway.
+//!
 //! Translating threads: the logical processors less two, at most 8 (the
 //! best of 4, 8, 16 and 32 at a heavy spot; more contend inside
 //! translation).
@@ -67,6 +73,51 @@ fn chunk() -> usize {
 /// more share the last.
 const MOST_THREADS: usize = 32;
 
+/// Whether deferred lists are used, given `LARP_DEFER_LISTS` (trimmed, lower
+/// case) and the logical processors the process has. An explicit value wins;
+/// left unset, VODKA's default holds only with more than 8 logical
+/// processors (the 6C/12T class it was benchmarked on). On 4C/8T and smaller
+/// the translating threads oversubscribe the cores: while driving fast, the
+/// submitting thread waits for them (`thin_wait_ms`) and the streaming
+/// workers starve.
+fn enabled(asked: Option<&str>, cpus: usize) -> bool {
+    match asked {
+        Some("0" | "off" | "false" | "no") => false,
+        Some(_) => true,
+        None => cpus == 0 || cpus > 8,
+    }
+}
+
+#[cfg(test)]
+mod enabled_tests {
+    use super::enabled;
+
+    #[test]
+    fn unset_follows_cpu_width() {
+        assert!(enabled(None, 12));
+        assert!(enabled(None, 16));
+        assert!(!enabled(None, 8));
+        assert!(!enabled(None, 4));
+        assert!(
+            enabled(None, 0),
+            "an unknown CPU count keeps the VODKA default"
+        );
+    }
+
+    #[test]
+    fn explicit_value_wins_on_every_cpu() {
+        for cpus in [4, 8, 12, 16] {
+            assert!(enabled(Some("1"), cpus));
+            assert!(enabled(Some("on"), cpus));
+            assert!(enabled(Some("auto"), cpus));
+            assert!(!enabled(Some("0"), cpus));
+            assert!(!enabled(Some("off"), cpus));
+            assert!(!enabled(Some("false"), cpus));
+            assert!(!enabled(Some("no"), cpus));
+        }
+    }
+}
+
 /// Whether list calls are only written down (`LARP_DEFER_LISTS=1`, with a
 /// host device).
 pub(crate) fn on() -> bool {
@@ -74,12 +125,14 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
         let asked = std::env::var("LARP_DEFER_LISTS").ok().map(|v| v.trim().to_ascii_lowercase());
         let auto = asked.as_deref() == Some("auto");
-        // Default ON in VODKA (benchmarked +6.8% city FPS, 100% GPU util); opt out via `LARP_DEFER_LISTS=0`/`off`.
-        let enabled = match asked.as_deref() {
-            Some("0" | "off" | "false" | "no") => false,
-            _ => true,
-        };
-        if !enabled {
+        let cpus = std::thread::available_parallelism().map_or(0, |n| n.get());
+        if !enabled(asked.as_deref(), cpus) {
+            if asked.is_none() {
+                tracing::info!(
+                    cpus,
+                    "deferred lists: off by default on this CPU (8 logical processors or fewer); LARP_DEFER_LISTS=1 or auto turns it on"
+                );
+            }
             return false;
         }
         // Asked for but no host device yet: said, so a tester does not take a run without it
