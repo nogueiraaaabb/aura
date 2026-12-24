@@ -71,21 +71,6 @@ Without the launcher: `bin\configure.cmd`, then `aura.cmd`.
 Sem o launcher: `bin\configure.cmd` e depois `aura.cmd`.
 
 ---
-
-## Credits / Créditos
-
-AURA is GPL-3.0-or-later, like the projects it is built from. / O AURA é GPL-3.0-ou-posterior, como os projetos de que é feito.
-
-- **[KevinVenancio](https://github.com/KevinVenancio) / Blinqdoo** — contributor: fix for the white grain on windows and the haze indoors (#55). / contribuidor: correção do granulado branco nas janelas e da névoa nos interiores (#55).
-- **[TrustNo1/Darner](https://git.gtahub.st/TrustNo1/Darner)** (GPL-3.0) — lighting without ray tracing since v1.1.1. / luz sem ray tracing desde a v1.1.1.
-- **iBraga29** (Fluxer) — the Aura Launcher (not under the GPL, distributed with permission). / o Aura Launcher (fora da GPL, distribuído com autorização).
-- **[Letilav](https://github.com/letilav0/VISE)** — VISE, the optional mod loader. / VISE, o carregador de mods opcional.
-- **[larpcity/larp](https://github.com/larpcity/larp)** — the base (larp 1.3.0) and the render-target residency fix (v1.3.1-rc.2). Upstream README: [`docs/README-larpcity.md`](docs/README-larpcity.md).
-- **[Fall3D2/Larp-Fall](https://github.com/Fall3D2/Larp-Fall)** v3.0.0 — ambient lighting without RT and the frame generation integration.
-- **MrEikka / [jaxe](https://git.gtahub.st/MrEikka/jaxe)** — origin of the frame generation code.
-- **port-gellhorn** — CPU instruction patches and audio decode thread.
-- **[ka1qux/clancy-larp](https://github.com/ka1qux/clancy-larp)**, **[skuza-oss/vodka](https://github.com/skuza-oss/vodka)**, **[Androtim/MiniXS](https://github.com/Androtim/MiniXS)**, **[shadder6/SHADDER](https://github.com/shadder6/SHADDER)**, **[SpaYco/OceanDrive](https://oceanport.site/SpaYco/OceanDrive)**, **[gamingwithhomie69/larpcity](https://git.gtahub.st/gamingwithhomie69/larpcity)** — studied for pacing, memory and NVIDIA fixes.
-
 AURA is not affiliated with any of the projects above. / O AURA não tem vínculo com nenhum dos projetos acima.
 
 ## License / Licença
