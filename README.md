@@ -84,7 +84,7 @@ Found a problem? Test without mods and without a card overclock, and send the wh
 - **iBraga29**: Aura Launcher.
 - **[Darner](https://git.gtahub.st/TrustNo1/Darner)**, por / by TrustNo1 e colaboradores / and contributors: a AURA 2.0 é um fork dele / AURA 2.0 is a fork of it.
 - **Hustler**, por / by CoinTosser: a base do modo nativo do Darner / the base of Darner's native mode.
-- **[larp](https://github.com/larpcity/larp)**: a base de todos / the base of them all.
+- **larp**, por / by CNF, e / and **LarpCity**: a base de todos / the base of them all.
 - Todos os nomes e licenças / Every name and licence: [CREDITS](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/CREDITS.md), [NOTICE](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/NOTICE.md), [THIRD-PARTY-NOTICES](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/THIRD-PARTY-NOTICES.md).
 
 O AURA não tem vínculo com esses projetos nem com a editora do jogo. / AURA is not affiliated with these projects or with the game's publisher.
