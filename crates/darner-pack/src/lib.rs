@@ -826,7 +826,8 @@ pub fn make<C: AsRef<[u8]> + Sync>(
     } else {
         HashSet::new()
     };
-    let taken = |hash| before.as_ref().and_then(|before| before.has(hash));
+    // (Without rays the lights that light figures alone are left out: `emit::lights_figures`.)
+    let taken = |hash, container: &[u8]| before.as_ref().filter(|_| card.rays || !emit::lights_figures(container)).and_then(|before| before.has(hash));
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
     make_of(containers, card, &taken, refused, work, out, threads, check, tell, &|hash, container| program(hash, container, behind.contains(&hash)))
 }
@@ -844,7 +845,7 @@ pub fn make_others<C: AsRef<[u8]> + Sync>(
 ) -> Result<Went, String> {
     let refused: &[u64] = if card.nvidia { &REFUSED } else { &[] };
     let pixel = |container: &[u8]| guarded(|| native(container)).is_ok_and(|native| native.stage == HwStage::Ps);
-    make_of(containers, card, &|_| None, refused, work, out, threads, check, tell, &|hash, container| {
+    make_of(containers, card, &|_, _| None, refused, work, out, threads, check, tell, &|hash, container| {
         program(hash, container, card.nvidia && pixel(container))
     })
 }
@@ -859,14 +860,14 @@ pub fn make_raw<C: AsRef<[u8]> + Sync>(
     check: Check<'_>,
     tell: &dyn Fn(u64, u64),
 ) -> Result<Went, String> {
-    make_of(containers, card, &|_| None, &[], work, out, threads, check, tell, &raw_program)
+    make_of(containers, card, &|_, _| None, &[], work, out, threads, check, tell, &raw_program)
 }
 
 #[allow(clippy::too_many_arguments)]
 fn make_of<C: AsRef<[u8]> + Sync>(
     containers: &[(u64, C)],
     card: Card,
-    taken: &(dyn Fn(u64) -> Option<Vec<Made>> + Sync),
+    taken: &(dyn Fn(u64, &[u8]) -> Option<Vec<Made>> + Sync),
     refused: &[u64],
     work: &Path,
     out: &Path,
@@ -898,7 +899,7 @@ fn make_of<C: AsRef<[u8]> + Sync>(
             })
         };
         let is_kept = kept.is_some();
-        let taken = if is_kept { None } else { taken(hash) };
+        let taken = if is_kept { None } else { taken(hash, container) };
         let taken_of_it = taken.as_ref().map_or(0, Vec::len);
         let made = kept.or(taken).map_or_else(|| of_container(hash, container).into_iter().map(|m| checked(m, check)).collect(), |there| there.into_iter().map(Ok).collect::<Vec<_>>());
         // (Ours are the whole program and stand in no pair that needs this.)

@@ -684,17 +684,20 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
         vectors_jittered: asked.flags & VECTORS_JITTERED != 0,
     };
     let mut record = |list: &ID3D12GraphicsCommandList7| {
+        // (Ray Reconstruction has rays, and wants every point of theirs.)
+        let clean = super::lone::without(&renderer.device, list, &color, render);
         turn(list, &out.resource, Is::Home, Is::Written);
         if let Some(context) = &mut asked.fsr {
             let textures = [Some(&color), Some(&depth), Some(&vectors), exposure.as_ref(), masks[0].as_ref(), masks[1].as_ref()];
             let mut read: Vec<_> = textures.into_iter().flatten().collect();
             read.sort_by_key(|t| t.id);
             read.dedup_by_key(|t| t.id);
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Home, Is::Read));
+            read.iter().map(|t| &t.resource).chain(&clean).for_each(|t| turn(list, t, Is::Home, Is::Read));
             let [a, b, c, d, e, f] = textures.map(|t| t.map(|t| &t.resource));
+            let a = clean.as_ref().or(a);
             // SAFETY: the engine's description; an open list of ours, which keeps the textures.
             done = unsafe { context.record(list, desc, [a, b, c, d, e, f, Some(&out.resource)], sharpen::strength()) };
-            read.iter().for_each(|t| turn(list, &t.resource, Is::Read, Is::Home));
+            read.iter().map(|t| &t.resource).chain(&clean).for_each(|t| turn(list, t, Is::Read, Is::Home));
             turn(list, &out.resource, Is::Written, Is::Home);
             if done.is_ok() {
                 inputs = super::generate::copied(list, &depth, &vectors, said);
@@ -814,7 +817,7 @@ unsafe fn evaluate(r: &mut Recorder, name: usize, desc: *const u8) -> Result<(),
                     }
                 }
             }
-            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), &color.resource);
+            let done = make(asked.feature.as_ref().ok_or("it is not made")?, asked.last != Some(false), clean.as_ref().unwrap_or(&color.resource));
             asked.last = done.is_ok().then_some(false);
             done
         })();

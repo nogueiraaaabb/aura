@@ -352,7 +352,6 @@ impl State {
                         generate::turn(&list, &reads, Lie::Home, Lie::Read);
                         generate::turn(&list, &writes, Lie::Home, Lie::Written);
                         left = true;
-                        let into = into.first().ok_or("no picture for it")?;
                         anr::Work { feature, picture, into, inputs, view, earlier, reset, bright }.record(&list)
                     }
                     Library::Mvfg(feature) => mvfg::Work { feature, picture, into, inputs, reset }.record(&list),

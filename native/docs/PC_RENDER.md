@@ -889,10 +889,16 @@ where they go. The camera for this is in the constants of the engine's programs.
 
 Nothing of this knows that a sofa keeps light from the floor. So on a card without rays the engine's program that gathers this light over the frames
 (`34fb51b8a0312e82`, ours in its place) takes some of it beside what stands within 0.4 metres on the screen (`light_creases.hlsli`), before it is mixed with the
-frames before. With a metre people left an outline on the wall behind them that followed them.
+frames before. With a metre people left an outline on the wall behind them that followed them. What stands loose before a wall, seen along the eye's own
+way, takes none of its light: a rim of shade went round a person's head indoors.
 
 The same program brings the light of the frames before near this frame's round the point (`light_follows`). Light that is guessed from the screen changes when the
 view turns: the wall a person had hidden had this frame's at once, the wall beside it that of up to 32 frames before, and an outline of the person stood there.
+Its nine points lie 17 texels apart, each at another of the engine's probes. Nine round one probe had all the same few rays, and walls had patches that
+changed with every frame.
+
+Lone points many times brighter or darker than all round them are taken out of the copy an upscaler reads (`lone.rs`), and `global_illumination_quality` low
+counts as medium without rays: at low the engine takes other programs, which none of this reaches.
 
 Where that program did not run, or something it reads is not what we know, the light is put over the picture instead, as before. `probe_light` (on) at off
 does that everywhere, to compare the two.

@@ -209,6 +209,8 @@ pub(super) fn stands() -> (u32, Generator, Result<u32, String>) {
     let streamline = super::streamline::live();
     let who = chosen(number, [answers[0].is_ok() || streamline, answers[1].is_ok()]);
     let each = if who == Generator::Dlss { forced(count) } else { count };
+    // (The window is Streamline's until the game ends.)
+    let who = if streamline { who } else { filled(each, who, &answers) };
     let wanted = match allowed(each, who, number, &answers) {
         // (The window is Streamline's until the game ends.)
         Ok(1..) if streamline && who != Generator::Dlss => Err(format!("{who}'s counts from the next start on")),
@@ -244,6 +246,13 @@ pub(super) fn asked_of_streamline() -> u32 {
     // (Whether DLSS's own library is there besides does not count: Streamline has its own.)
     let who = chosen(WHO.load(Relaxed), [true, false]);
     if who != Generator::Dlss || rests || GAVE_UP[0].get().is_some() { 0 } else { forced(count) }
+}
+
+/// More to a frame than `who`'s library makes on this card: MVFG, which is ours and makes them on any, makes them all. (Some of each would differ
+/// in every other picture.) So it does where DLSS was asked for on a card that has none; what others lack is a file, and the menu says which.
+fn filled(count: u32, who: Generator, answers: &[Result<u32, String>; 5]) -> Generator {
+    let short = answers[who.place()].as_ref().map_or(who == Generator::Dlss, |&most| most < count);
+    if short && answers[Generator::Mvfg.place()].is_ok() { Generator::Mvfg } else { who }
 }
 
 /// `number`: whom the settings name.

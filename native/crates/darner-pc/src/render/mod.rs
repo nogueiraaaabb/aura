@@ -136,6 +136,7 @@ mod stock;
 mod strangers;
 pub(crate) mod strayed;
 pub(crate) mod streamline;
+mod lone;
 mod stretch;
 pub(crate) mod submit;
 pub(crate) mod targets;

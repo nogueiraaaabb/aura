@@ -253,9 +253,20 @@ fn proxies(program: &Path, is_file: impl Fn(&Path) -> bool) -> Vec<PathBuf> {
     PROXIES.iter().filter(|name| !is_file(&program.join(name))).map(|name| above.join(name)).filter(|file| is_file(file)).collect()
 }
 
+/// Whether the library `data` is one of those that draw over a game or upscale it (ReShade, OptiScaler, Special K). They have to be there before the
+/// device is: loaded from here they would find one half made.
+fn draws(data: &[u8]) -> bool {
+    let holds = |word: &str| {
+        let wide: Vec<u8> = word.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        [word.as_bytes(), &wide].iter().any(|w| data.windows(w.len()).any(|at| at == *w))
+    };
+    ["ReShade", "OptiScaler", "Special K"].iter().any(|word| holds(word))
+}
+
 /// Loads them. (By their full path, so ours go on calling Windows' own: a pad is read as without one.)
-fn load_proxies(program: &Path) {
-    for proxy in proxies(program, Path::is_file) {
+fn load_proxies(program: &Path, mut all: Vec<PathBuf>) {
+    all.extend(proxies(program, Path::is_file));
+    for proxy in all {
         match load_library(&proxy) {
             Ok(()) => tracing::info!(path = %proxy.display(), "mods: the loader beside aura.exe is loaded"),
             Err(code) => tracing::warn!(path = %proxy.display(), error = code, "mods: the loader beside aura.exe did not load"),
@@ -263,7 +274,8 @@ fn load_proxies(program: &Path) {
     }
 }
 
-/// Names of mods' loaders nobody loads from beside `darner.exe`: Windows takes them for the program they lie beside, and that is not the title.
+/// Names of mods' loaders Windows takes for the program they lie beside, `darner.exe`, and that is not the title. Most mods' instructions say to put them
+/// there, so they are loaded from there like the [`PROXIES`], but for those that draw ([`draws`]).
 const NOT_FROM_THERE: [&str; 2] = ["dxgi.dll", "version.dll"];
 
 /// Those of [`NOT_FROM_THERE`] that lie beside `darner.exe` and not beside this program, whose folder is `program`: their place is this one's. (Only a hint for
@@ -280,8 +292,12 @@ pub fn load_mods() {
     let darners = program.as_deref().and_then(darners).map(Path::to_owned);
     let _name = host_name::apply(darners.as_deref());
     if let Some(program) = &program {
-        load_proxies(program);
-        let misplaced = misplaced(program, Path::is_file);
+        let above = program.parent().unwrap_or(program);
+        // (One of the same name among the mods is the one that counts: two of a kind would change the game twice.)
+        let again = |name: &str| folder("DARNER_MODS_DIR").is_some_and(|dir| dir.join(name).is_file());
+        let (misplaced, loaders): (Vec<_>, Vec<_>) =
+            misplaced(program, Path::is_file).into_iter().partition(|name| again(name) || std::fs::read(above.join(name)).map_or(true, |data| draws(&data)));
+        load_proxies(program, loaders.into_iter().map(|name| above.join(name)).collect());
         if !misplaced.is_empty() {
             tracing::warn!("mods: {} beside aura.exe: the game does not load it from there, it runs from the folder native", misplaced.join(", "));
         }
@@ -334,7 +350,7 @@ pub fn load_mods() {
 
 #[cfg(test)]
 mod tests {
-    use super::{ModEvent, dirs_of, found, lacks, load_folders, misplaced, proxies, unlocker_places, why_not};
+    use super::{draws, ModEvent, dirs_of, found, lacks, load_folders, misplaced, proxies, unlocker_places, why_not};
     use std::path::{Path, PathBuf};
 
     #[test]
@@ -370,6 +386,12 @@ mod tests {
         assert!(proxies(native, there(&["game/xinput1_4.dll", "game/native/xinput1_4.dll"])).is_empty());
         // This program stands where `darner.exe` would: Windows takes them all.
         assert!(proxies(Path::new("game"), there(&["game/xinput1_4.dll"])).is_empty());
+    }
+
+    #[test]
+    fn a_library_that_draws_is_told_from_a_loader_of_mods() {
+        let wide: Vec<u8> = "x OptiScaler y".encode_utf16().flat_map(u16::to_le_bytes).collect();
+        assert!(draws(b"MZ..ReShade..") && draws(&wide) && !draws(b"MZ.. ASI loader ..") && !draws(b""));
     }
 
     #[test]

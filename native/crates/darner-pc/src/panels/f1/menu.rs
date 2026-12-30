@@ -134,8 +134,7 @@ pub(super) struct Menu {
     /// View pressed alone in the open menu, not yet let go: a tap of it
     /// opens Tools (as T does) when it is let go with no other button.
     view_tap: bool,
-    /// The saved menu position and Expert mode have been read (`menu_position`,
-    /// `expert_mode`).
+    /// The saved menu position has been read (`menu_position`).
     position_read: bool,
     /// Raw keyboard virtual keys from the current poll (for targeted close swallow).
     last_vks: Vec<u8>,
@@ -431,10 +430,8 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
         if let Some((x, y)) = value(s, "menu_position").as_deref().and_then(parse_position) {
             crate::panels::f1::base::gpu::overlay::set_menu_position(x, y);
         }
-        // Expert mode stays as it was left, across restarts.
-        if value(s, "expert_mode").is_some_and(|v| v.trim() == "1") {
-            s.menu.look.expert = true;
-        }
+        // (AURA: there is one view, with every setting.)
+        s.menu.look.expert = true;
     }
     s.menu.last_pad_buttons = pad_buttons;
     let last_vks = std::mem::replace(&mut s.menu.last_vks, raw_vks.to_vec());
@@ -641,19 +638,9 @@ pub fn input_with_state(held: u32, pad_buttons: u32, raw_vks: &[u8]) -> bool {
             show(s);
             return true;
         }
-        // A View tap on a pad flips Expert mode (a pad player's one-press way to it;
-        // anth_iv, 12-17); on the tools page it goes back, as T does.
-        if view_tapped {
-            if super::look::studio::active(s) {
-                if !fresh.contains(&0x54) {
-                    fresh.push(0x54);
-                }
-            } else {
-                super::look::toggle_expert(s);
-                s.menu.held = held;
-                show(s);
-                return true;
-            }
+        // A View tap on a pad is T: the tools, and back from them.
+        if view_tapped && !fresh.contains(&0x54) {
+            fresh.push(0x54);
         }
         // A pad's stick clicks are the tools' hold keys: L3 is V (the live scene full
         // screen), R3 is B (compare with the last edit) (anth_iv, 12-17).

@@ -210,7 +210,7 @@ pub struct TextBox {
 pub struct MenuView {
     /// The key or pad button the foot's Tools link names (T, View, Create).
     pub tools_key: &'static str,
-    /// What that key does there: Tools (T), or Expert mode (a pad's View).
+    /// What that key does there: Tools (T, or a pad's View).
     pub tools_label: &'static str,
     pub scale:u32,
     pub phase:u8,
@@ -224,7 +224,6 @@ pub struct MenuView {
     pub dock_right: bool,
     pub shortcut: Option<Hit>,
     pub expert: bool,
-    pub expert_label: String,
     pub optimize_label: String,
     pub presets: Option<(usize, Vec<String>)>,
     pub title: String,
@@ -463,7 +462,6 @@ pub fn painted_list() -> Option<(usize, usize, usize, usize)> {
 pub enum Hit {
     More,
     Optimize,
-    Expert,
     Search,
     Preset(usize),
     Tab(usize),
@@ -1072,21 +1070,6 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     c.text_mid(sx0 + px(12.0), (sy0 + sy1) / 2, &said, search_face, ink, false);
     hits.shortcuts.push((Hit::Search, [sx0 as u32, sy0 as u32, sx1 as u32, sy1 as u32]));
     let n = v.tabs.len().max(1);
-    let (switch, switch_mid) = if g.dock { (w - 74.0, 44.0) } else { (NAV_W - 58.0, h - 32.0) };
-    let caption = font(15.0, true);
-    let label = cut(&mut c, &v.expert_label, caption, px(135.0));
-    let caption_left = if g.dock { px(switch - 10.0) - c.text_size(&label, caption).0 } else { px(20.0) };
-    c.text_mid(caption_left, px(switch_mid), &label, caption, theme::TEXT, false);
-    let track = if v.expert { theme::CYAN } else { theme::BORDER };
-    if v.shortcut == Some(Hit::Expert) {
-        // A pad's focus on the switch: a white ring round its track.
-        c.round_rect((p(switch - 4.0), p(switch_mid - 14.0), p(switch + 42.0), p(switch_mid + 14.0)), p(14.0), theme::WHITE, theme::WHITE, 1.0, Some(p(2.0).max(1.0)));
-    }
-    c.round_rect((p(switch), p(switch_mid - 10.0), p(switch + 38.0), p(switch_mid + 10.0)), p(10.0), track, track, 1.0, None);
-    let knob = switch + if v.expert { 21.0 } else { 3.0 };
-    let ink = if v.expert { theme::BG } else { theme::TEXT };
-    c.round_rect((p(knob), p(switch_mid - 7.0), p(knob + 14.0), p(switch_mid + 7.0)), p(7.0), ink, ink, 1.0, None);
-    hits.shortcuts.push((Hit::Expert, rect((caption_left as f32 / k - 10.0).max(0.0), switch_mid - 18.0, switch + 48.0, switch_mid + 18.0)));
     if !g.dock {
         // The page's name over its list, and what the keys do under it.
         let room = sx0 - px(g.left) - px(20.0);
@@ -1721,9 +1704,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
     } else {
     let label = format!("{}   {}", v.tools_key, say(v.tools_label));
     let link_w = c.text_mid(px(w-36.0),px(g.foot_text),&label,font(16.0,true),theme::CYAN,true);
-    // On a pad the link is View's: Expert mode.
-    let link_hit = if v.tools_label == "Tools" { Hit::More } else { Hit::Expert };
-    hits.shortcuts.push((link_hit,rect(w-144.0,g.foot_line,w-16.0,h)));
+    hits.shortcuts.push((Hit::More,rect(w-144.0,g.foot_line,w-16.0,h)));
     let note = cut(&mut c, &v.note, foot, px(w - g.left - 36.0) - link_w - px(24.0));
     c.text_mid(px(g.left), px(g.foot_text), &note, foot, theme::AMBER, false);
     }
@@ -1817,8 +1798,7 @@ fn render_in(v: &MenuView, height: u32, out_h: u32) -> Option<(Canvas, Hits)> {
             let room = places.spots.iter().filter(|s| s.3 == g.bar_top).map(|s| s.1).fold(w, f32::min) - BAR_GAP;
             if LIST_LEFT + lw <= room {
                 c.text_mid(px(LIST_LEFT + 4.0), px(g.bar_top + BAR_H / 2.0), &label, face, theme::CYAN, false);
-                let link_hit = if v.tools_label == "Tools" { Hit::More } else { Hit::Expert };
-                hits.shortcuts.push((link_hit, rect(LIST_LEFT, g.bar_top, LIST_LEFT + lw + 8.0, g.bar_top + BAR_H)));
+                hits.shortcuts.push((Hit::More, rect(LIST_LEFT, g.bar_top, LIST_LEFT + lw + 8.0, g.bar_top + BAR_H)));
             }
         }
         if let Some(menu) = &bar.open {

@@ -21,7 +21,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Frame rate cap | `frame_rate` | works |
 | Upscaler | `upscaler` | works |
 | DLSS/FSR4 | `upscaler_mode` | works |
-| Frame generation | `frame_generation` | works |
+| Frame generation | `frame_generation` | works, 2x to 6x with each generator: what DLSS, FSR or XeSS do not make on a card, MVFG makes |
 | Ray tracing | menu `ray_tracing` | works |
 | NVIDIA Reflex | `reflex` | works |
 
@@ -100,7 +100,7 @@ The rows players change most (each is in its own tab too), then the pinned rows 
 | Row | Setting key | Native program |
 | --- | --- | --- |
 | Desired frame rate | `desired_fps` | works |
-| Global illumination quality | `global_illumination_quality` | works |
+| Global illumination quality | `global_illumination_quality` | works; without ray tracing low is taken as medium: the programs for low flicker there |
 | Graphics quality preset | `graphics_quality_preset` | works |
 | Lighting quality | `lighting_quality` | works |
 | Mirror quality | `mirror_quality` | works |

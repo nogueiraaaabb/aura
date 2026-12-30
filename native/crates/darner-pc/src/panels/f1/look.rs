@@ -1068,6 +1068,43 @@ fn untested_tab(key: &str) -> usize {
     }
 }
 
+/// What the launcher shows of this menu, a line a row: the tab, the file it is kept in, its key, its name, what it does, whether it is untested, and its
+/// values as kept and as shown (the first is the default). Of the tabs for the picture, the sound and the start: keys and pads have a page of their own there.
+#[cfg(test)]
+pub(super) fn for_the_launcher(s: &State) -> Vec<Vec<String>> {
+    let left_out = [QUICK, "DLSS 5", TRAINER, ONLINE, "look.tab.controls", "look.tab.tools"];
+    let mut rows = Vec::new();
+    for tab in tabs(s).iter().filter(|tab| !left_out.contains(&tab.name)) {
+        for item in tab.sections.iter().flat_map(|sec| &sec.items) {
+            let mut row = vec![format!("{}={}", tab.name, t(tab.name))];
+            let mut say = |file: &str, key: &str, about: &str, untested: bool| row.extend([file.into(), key.into(), label_of(s, *item), about.into(), u8::from(untested).to_string()]);
+            match *item {
+                Item::Opt(o) => {
+                    let (opt, def) = (&s.opts[o], s.opts[o].def);
+                    say("settings", def.key, menu::setting_about(def), def.page == Page::Untested);
+                    row.push(format!("default={}", crate::panels::f1::base::core::i18n::text("menu.value.default")));
+                    row.extend(def.choices.iter().enumerate().map(|(i, c)| format!("{}={}", c.text, opt.display_text(Some(i)))));
+                }
+                Item::Start(i) => {
+                    let start = &super::extra::STARTS[i];
+                    if !matches!(start.store, super::extra::Store::Menu) || start.values.is_empty() {
+                        continue;
+                    }
+                    say("menu", start.key, super::extra::words(start.key, "about"), false);
+                    row.extend(start.values.iter().map(|&(v, name)| format!("{v}={}", crate::panels::f1::base::core::i18n::lookup(name).unwrap_or(name))));
+                }
+                Item::Console => {
+                    say("menu", "console", t("look.console.about"), false);
+                    row.extend([("", "menu.choice.auto"), ("series-s", ""), ("series-x", "")].map(|(v, name)| format!("{v}={}", if v.is_empty() { t(name) } else { console_name(v == "series-s") })));
+                }
+                _ => continue,
+            }
+            rows.push(row);
+        }
+    }
+    rows
+}
+
 /// The tabs with the options there are, every option in one of them.
 fn tabs(s: &State) -> Vec<Tab> {
     let find = |key: &str| s.opts.iter().position(|o| o.def.key == key);
@@ -2373,11 +2410,6 @@ fn suggested_tier(height: u32, budget: u64) -> &'static str {
 }
 
 /// What a click on `hit` does.
-/// Flips Expert mode as the header's switch does (a pad's View tap).
-pub(super) fn toggle_expert(s: &mut State) {
-    click(s, dmenu::Hit::Expert);
-}
-
 pub(super) fn click(s: &mut State, hit: dmenu::Hit) {
     click_inner(s, hit);
     settle_footer(s);
@@ -2387,26 +2419,10 @@ fn click_inner(s: &mut State, hit: dmenu::Hit) {
     s.menu.look.shortcut = None;
     if studio::active(s){studio::click(s,hit);return}
     if matches!(hit,dmenu::Hit::More|dmenu::Hit::Optimize) && (super::tools::list_open() || searching(s)) {return}
-    if super::tools::list_open() && matches!(hit, dmenu::Hit::Expert | dmenu::Hit::Search | dmenu::Hit::Preset(_) | dmenu::Hit::Optimize) {
+    if super::tools::list_open() && matches!(hit, dmenu::Hit::Search | dmenu::Hit::Preset(_) | dmenu::Hit::Optimize) {
         return;
     }
     match hit {
-        dmenu::Hit::Expert => {
-            let place = &mut s.menu.look;
-            place.expert = !place.expert;
-            let expert = place.expert;
-            place.tab = 0;
-            place.row.clear();
-            place.top = None;
-            place.search = None;
-            place.hover_tab = None;
-            place.bar = None;
-            place.choosing = None;
-            place.editing = false;
-            s.menu.note = None;
-            // Kept for the next start (read back in `menu::input_with_state`).
-            super::menu::set_value(s, "expert_mode", expert.then_some("1"));
-        }
         dmenu::Hit::Search => {
             if s.menu.look.search.is_none() {
                 s.menu.look.bar = None;
@@ -2674,12 +2690,12 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     // The header and compact footer use the same action targets as mouse clicks.
     let quick = tabs[tab].name == QUICK && !searching(s);
     if let Some(target) = s.menu.look.shortcut.take() {
-        use dmenu::Hit::{Bar, Expert, Optimize};
+        use dmenu::Hit::{Bar, Optimize};
         let footer = footer();
         if act & CONFIRM != 0 {
             click(s, target);
-            // The switch, the zip and the save button keep the focus, so a second press is at hand.
-            if matches!(target, Expert | Bar(BarSpot::Zip | BarSpot::Save)) && s.menu.look.bar.is_none() {
+            // The zip and the save button keep the focus, so a second press is at hand.
+            if matches!(target, Bar(BarSpot::Zip | BarSpot::Save)) && s.menu.look.bar.is_none() {
                 s.menu.look.shortcut = Some(target);
             }
         } else if act & (PREV_PAGE | NEXT_PAGE) != 0 {
@@ -2687,11 +2703,9 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         } else if act & BACK != 0 {
             // Restore the row that had focus before leaving the list.
         } else if act & UP != 0 {
-            // Up from the list's head goes to the Expert switch in the header, and up from
-            // the switch to the bar or footer (the old wrap from the top).
+            // Up from the list's head goes to the bar or footer (the old wrap from the top).
             match target {
-                Optimize => s.menu.look.shortcut = Some(Expert),
-                Expert => enter_bar(s, true),
+                Optimize => enter_bar(s, true),
                 _ => s.menu.look.row[tab] = list.len().saturating_sub(1),
             }
         } else if act & DOWN != 0 {
@@ -2756,10 +2770,6 @@ pub(super) fn act_on(s: &mut State, act: u32) {
         if let Some(to) = card_move(s.menu.look.editing, act, at, cards, list.len()) {
             if to < list.len() {
                 s.menu.look.row[tab] = to;
-            } else if act & UP != 0 && !searching(s) {
-                // Up from the top line of cards: the Expert switch, as from a list's head.
-                s.menu.look.shortcut = Some(dmenu::Hit::Expert);
-                s.menu.look.top = None;
             } else {
                 enter_bar(s, act & UP != 0);
             }
@@ -2780,10 +2790,6 @@ pub(super) fn act_on(s: &mut State, act: u32) {
     if act & UP != 0 {
         if at == 0 && quick {
             s.menu.look.shortcut = Some(dmenu::Hit::Optimize);
-            s.menu.look.top = None;
-        } else if at == 0 && !searching(s) {
-            // The Expert switch in the header, a pad's only way to it; the bar is one more up.
-            s.menu.look.shortcut = Some(dmenu::Hit::Expert);
             s.menu.look.top = None;
         } else if at == 0 {
             enter_bar(s, true);
@@ -4092,7 +4098,6 @@ fn view(s: &State) -> View {
             dmenu::Hit::More => ("More actions", "Open the settings advisor, profiles, history and other tools."),
             dmenu::Hit::Bar(BarSpot::Zip) => (t("look.zip_logs.label"), t("look.zip_logs.about")),
             dmenu::Hit::Bar(BarSpot::Close) => ("Close", "Return to the game."),
-            dmenu::Hit::Expert => ("Expert", "Show every setting, or only the main ones. Search always finds every setting."),
             dmenu::Hit::Bar(BarSpot::SaveMore) => ("Save options", "Save and restart the game, or save and close it."),
             dmenu::Hit::Bar(BarSpot::Menu(_)) => ("Profile", "Switch to another player profile, or add one. Each profile has its own saves and settings."),
             _ => ("Save changes", "Save current settings. Some changes require a restart."),
@@ -4375,11 +4380,10 @@ fn darner_view(v: &View) -> dmenu::MenuView {
     let notes = v.notes.clone();
     dmenu::MenuView {
         tools_key: if v.playstation { "Create" } else if v.pad { "View" } else { "T" },
-        tools_label: if v.pad { "Expert mode" } else { "Tools" },
+        tools_label: "Tools",
         shortcut:v.shortcut,phase:v.phase,preview:v.preview,
         scale: if v.scale<80 {100}else{v.scale},graph:v.graph.clone(),compact:v.compact,dock:v.dock,dock_right:v.dock_right,
         expert: v.expert,
-        expert_label: t("look.simple.expert").to_owned(),
         optimize_label: t("look.simple.optimize").to_owned(),
         presets: v.presets.clone(),
         title: v.title.clone(),

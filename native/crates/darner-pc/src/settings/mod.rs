@@ -50,6 +50,11 @@ impl Opt {
         if !rays && TRACED.contains(&self.def.key) {
             return Some(0.0);
         }
+        // At low the engine mixes the indirect light over the frames with other programs of its own, without what we give the one it has from medium on
+        // (`34fb51b8a0312e82`): light found without rays flickers on walls and buildings then. No ray is traced at either, so medium costs next to nothing.
+        if !rays && self.def.key == "global_illumination_quality" && self.value().or(self.own) == Some(0.0) {
+            return Some(1.0);
+        }
         self.value().filter(|&v| !(upscaled && self.def.key == TAA && v == 0.0))
     }
 
@@ -1474,6 +1479,19 @@ mod tests {
         assert_eq!(TRACED.map(|key| of(key, false)), [Some(0.0); 4]);
         assert_eq!([of("rt_directional_shadows", true), of("rt_local_shadows", true), of("rt_dynamic_shadows", true)], [Some(1.0), Some(2.0), None]);
         assert_eq!(of("bvh_quality", false), Some(2.0));
+    }
+
+    #[test]
+    fn indirect_light_without_rays_is_never_mixed_by_the_programs_that_flicker() {
+        let of = |text: &str, own, rays| {
+            let mut all = opts(text);
+            let o = opt(&mut all, "global_illumination_quality");
+            o.own = own;
+            o.for_engine(true, rays)
+        };
+        assert_eq!(of("global_illumination_quality = low\n", Some(2.0), false), Some(1.0));
+        assert_eq!(of("", Some(0.0), false), Some(1.0));
+        assert_eq!([of("global_illumination_quality = low\n", None, true), of("global_illumination_quality = high\n", None, false), of("", Some(1.0), false)], [Some(0.0), Some(2.0), None]);
     }
 
     #[test]

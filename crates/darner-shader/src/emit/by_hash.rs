@@ -52,17 +52,40 @@ pub(crate) struct Code {
 /// The table.
 pub(crate) const CODE: &[Code] = include!("by_hash/code.rs");
 
+/// PS_*PBR_MATERIAL_* (the lighting of the picture and of mirrors), for a host without rays alone: the title's local lights that light figures only.
+/// A light whose flags have bit 17 is skipped on every pixel whose stencil is not a figure's (material 1 or 5): `s = figure || !(flags & 0x20000)`,
+/// the s_or_b32 replaced here by its second half (s_mov_b32), so such a light is skipped on figures too. They are made for a scene whose shade has
+/// traced light in it. Without rays the shade is darker, the exposure opens, and these, which no shadow holds back, left the player white under
+/// any roof and in the shadow of a building. (From AURA 1.1.4.)
+const FIGURE_LIGHTS: &[Code] = include!("by_hash/figure_lights.rs");
+
+/// Whether the program in `container` is one of [`FIGURE_LIGHTS`].
+pub fn lights_figures(container: &[u8]) -> bool {
+    let Ok(c) = Container::parse(container) else { return false };
+    let Some(part) = c.part(FourCC::DXIL) else { return false };
+    crate::native_programs(part.data).is_ok_and(|all| {
+        all.iter().any(|p| FIGURE_LIGHTS.iter().any(|r| r.len == p.code.len()) && code_rules_of(FIGURE_LIGHTS, &p.code))
+    })
+}
+
 /// The replacement of CS_DefragHeap_ComputeRelocations' scan (0xcc..0x5dc), for the two builds
 /// of the program in [`CODE`]: see the comment of the first.
 const DEFRAG_SCAN: &[u32] = include!("by_hash/defrag_scan.rs");
 
 const S_NOP: u32 = 0xBF80_0000;
 
+fn code_rules_of(table: &[Code], code: &[u8]) -> bool {
+    let fnv = code_key(code);
+    table.iter().any(|r| r.len == code.len() && r.fnv == fnv)
+}
+
 /// The rules of [`CODE`] for a program's GFX10 code as stored, on this host, in the table's
 /// order: a program may have several, each a stretch of its own.
 fn code_rules(code: &[u8]) -> impl Iterator<Item = &'static Code> {
     let (len, fnv) = (code.len(), code_key(code));
+    let figures = if super::host_ray_queries() { &[] } else { FIGURE_LIGHTS };
     CODE.iter()
+        .chain(figures)
         .filter(|r| r.every_host || super::host_uses_wave32())
         .filter(move |r| r.len == len && r.fnv == fnv)
 }
@@ -1210,7 +1233,7 @@ mod tests {
     /// Every replacement fits in its stretch, on whole instructions' words, inside the code.
     #[test]
     fn replacements_fit_their_stretch() {
-        for r in CODE {
+        for r in CODE.iter().chain(FIGURE_LIGHTS) {
             assert!(r.from < r.to && r.to <= r.len && r.from % 4 == 0 && r.to % 4 == 0);
             assert!(r.words.len() * 4 <= r.to - r.from, "{:x} at {:x}", r.fnv, r.from);
         }

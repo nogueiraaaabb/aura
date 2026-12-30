@@ -12,13 +12,12 @@ use std::sync::{Mutex, OnceLock};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
 
-use super::dlss::{Create, Evaluate, ONE, Params, Release, held, well};
+use super::dlss::{Create, Evaluate, ONE, Params, held, well};
 use super::dlssg::For;
 use super::generate::{self, Generator, Inputs, View, single};
 
 /// The most pictures to a frame.
-/// shortcut: the library makes up to five; raise it, with the count and index in [`Work::record`], once 2x is known to run well in play.
-const MOST: u32 = 1;
+const MOST: u32 = generate::MOST;
 const PART: &str = "nvngx_dlssg.dll";
 const MISSING: &str = "ANR FG is not installed (the launcher's home page downloads it)";
 
@@ -177,7 +176,6 @@ struct Library {
     init: InitExt,
     create: Create,
     evaluate: Evaluate,
-    release: Release,
     folder: PathBuf,
 }
 
@@ -217,17 +215,18 @@ fn load() -> Result<Library, String> {
             init: std::mem::transmute::<usize, InitExt>(export(c"NVSDK_NGX_D3D12_Init_Ext")?),
             create: std::mem::transmute::<usize, Create>(export(c"NVSDK_NGX_D3D12_CreateFeature")?),
             evaluate: std::mem::transmute::<usize, Evaluate>(export(c"NVSDK_NGX_D3D12_EvaluateFeature")?),
-            release: std::mem::transmute::<usize, Release>(export(c"NVSDK_NGX_D3D12_ReleaseFeature")?),
             folder,
         })
     }
 }
 
-/// Made for one size of picture. It goes when the last list that used it has run: whoever records with it keeps it until then.
+/// Made for one size of picture. It stays for as long as the program runs, and the next that asks for the same size has it again: the library reads
+/// what it let go when another is made after `NVSDK_NGX_D3D12_ReleaseFeature`, and falls (4 of 10 runs of the test).
+#[derive(Clone, Copy)]
 pub(super) struct Feature {
     library: &'static Library,
     handle: *mut c_void,
-    values: Box<Values>,
+    values: &'static Values,
     of: For,
 }
 
@@ -236,24 +235,21 @@ unsafe impl Send for Feature {}
 // SAFETY: as above.
 unsafe impl Sync for Feature {}
 
-impl Drop for Feature {
-    fn drop(&mut self) {
-        let _one = held(&ONE);
-        // SAFETY: the live handle [`Feature::new`] was given; the lists that ran it are done.
-        unsafe { (self.library.release)(self.handle) };
-    }
-}
-
 impl Feature {
     /// `list` is open: the library may record its first uploads there.
     pub(super) fn new(device: &ID3D12Device, list: &ID3D12GraphicsCommandList7, of: For) -> Result<Feature, String> {
+        static MADE: Mutex<Vec<Feature>> = Mutex::new(Vec::new());
         let library = library()?;
         let _one = held(&ONE);
+        let mut all = MADE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(feature) = all.iter().find(|f| f.of == of) {
+            return Ok(*feature);
+        }
         static STARTED: OnceLock<u32> = OnceLock::new();
-        let values = Values::new();
+        let values: &'static Values = Box::leak(Values::new());
         let started = *STARTED.get_or_init(|| {
             let data = windows::core::HSTRING::from(library.folder.as_os_str());
-            // SAFETY: a path with an end, the live device and our map, all for the call.
+            // SAFETY: a path with an end, the live device, and a map that stays.
             unsafe { (library.init)(0, data.as_ptr(), device.as_raw(), VERSION, values.as_params().cast()) }
         });
         if !well(started) {
@@ -278,7 +274,9 @@ impl Feature {
             return Err(format!("ANR FG refuses {of:?} ({said:#x})"));
         }
         tracing::info!("frame generation: ANR FG's is made for {of:?}, from {}", library.folder.display());
-        Ok(Feature { library, handle, values, of })
+        let feature = Feature { library, handle, values, of };
+        all.push(feature);
+        Ok(feature)
     }
 }
 
@@ -286,7 +284,7 @@ impl Feature {
 pub(super) struct Work<'a> {
     pub(super) feature: &'a Feature,
     pub(super) picture: &'a ID3D12Resource,
-    pub(super) into: &'a ID3D12Resource,
+    pub(super) into: &'a [ID3D12Resource],
     pub(super) inputs: &'a Inputs,
     pub(super) view: &'a View,
     pub(super) earlier: &'a View,
@@ -306,7 +304,6 @@ impl Work<'_> {
             (c"DLSSG.MVecs", Some(&self.inputs.copies.vectors)),
             (c"DLSSG.HUDLess", None),
             (c"DLSSG.UI", None),
-            (c"DLSSG.OutputInterpolated", Some(self.into)),
             (c"DLSSG.OutputReal", None),
         ] {
             v.resource(name, texture);
@@ -322,12 +319,10 @@ impl Work<'_> {
             v.set(name, Value::Pointer(matrix.as_ptr() as usize));
         }
         for (name, value) in [
-            (c"DLSSG.MultiFrameCount", 1),
-            (c"DLSSG.MultiFrameIndex", 1),
+            (c"DLSSG.MultiFrameCount", self.into.len() as u32),
             (c"DLSSG.DepthInverted", said.inverted.into()),
             (c"DLSSG.CameraMotionIncluded", 1),
             (c"DLSSG.ColorBuffersHDR", self.bright.into()),
-            (c"DLSSG.Reset", self.reset.into()),
             (c"DLSSG.NotRenderingGameFrames", 0),
             (c"DLSSG.OrthoProjection", 0),
             (c"DLSSG.BackbufferSubrectBaseX", 0),
@@ -372,9 +367,17 @@ impl Work<'_> {
             v.real(name, value);
         }
         let _one = held(&ONE);
-        // SAFETY: the caller's; the matrices live until the call returns.
-        let went = unsafe { (self.feature.library.evaluate)(list.as_raw(), self.feature.handle, v.as_params(), std::ptr::null()) };
-        if well(went) { Ok(()) } else { Err(format!("ANR FG refuses a picture ({went:#x})")) }
+        for (i, into) in (1..).zip(self.into) {
+            v.resource(c"DLSSG.OutputInterpolated", Some(into));
+            v.whole(c"DLSSG.MultiFrameIndex", i);
+            v.whole(c"DLSSG.Reset", u32::from(self.reset && i == 1));
+            // SAFETY: the caller's; the matrices live until the call returns.
+            let went = unsafe { (self.feature.library.evaluate)(list.as_raw(), self.feature.handle, v.as_params(), std::ptr::null()) };
+            if !well(went) {
+                return Err(format!("ANR FG refuses picture {i} of {} ({went:#x})", self.into.len()));
+            }
+        }
+        Ok(())
     }
 }
 

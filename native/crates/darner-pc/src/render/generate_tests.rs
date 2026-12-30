@@ -93,7 +93,7 @@ fn what_is_asked_for_is_what_the_card_offers_at_the_most() {
     assert_eq!(allowed(2, Generator::Dlss, 0, &[Ok(3), none("no library"), Ok(1), Ok(1), Ok(5)]), Ok(2));
     assert_eq!(allowed(3, Generator::Fsr, 2, &[Ok(3), Ok(1), Ok(3), Ok(1), Ok(5)]), Ok(1));
     assert_eq!(allowed(3, Generator::Xess, 5, &[Ok(3), Ok(1), Ok(1), Ok(1), Ok(5)]), Ok(1));
-    assert_eq!(allowed(3, Generator::Anr, 6, &[Ok(3), Ok(1), Ok(3), Ok(1), Ok(5)]), Ok(1));
+    assert_eq!(allowed(5, Generator::Anr, 6, &[Ok(3), Ok(1), Ok(3), Ok(5), Ok(5)]), Ok(5));
     assert_eq!(allowed(5, Generator::Mvfg, 3, &[Ok(3), Ok(1), Ok(3), Ok(1), Ok(5)]), Ok(5));
     let neither = [none("an old card"), none("no library"), none("no files"), none("not installed"), none("given up")];
     assert_eq!(allowed(1, Generator::Xess, 5, &neither), none("XeSS: no files"));
@@ -103,6 +103,22 @@ fn what_is_asked_for_is_what_the_card_offers_at_the_most() {
     assert_eq!(allowed(1, Generator::Dlss, 1, &neither), none("DLSS: an old card"));
     assert_eq!(allowed(1, Generator::Fsr, 2, &neither), none("FSR: no library"));
     assert_eq!(allowed(1, Generator::Dlss, 0, &neither), none("DLSS: an old card; FSR: no library"));
+}
+
+#[test]
+fn what_a_library_does_not_make_is_made_by_ours() {
+    let here = [Ok(1), Ok(1), Ok(1), Ok(5), Ok(5)];
+    for who in [Generator::Dlss, Generator::Fsr, Generator::Xess] {
+        assert_eq!([1, 2, 3, 5].map(|count| filled(count, who, &here)), [who, Generator::Mvfg, Generator::Mvfg, Generator::Mvfg]);
+        assert_eq!([1, 2, 3, 5].map(|count| allowed(count, filled(count, who, &here), 0, &here)), [Ok(1), Ok(2), Ok(3), Ok(5)]);
+    }
+    assert_eq!(filled(5, Generator::Anr, &here), Generator::Anr);
+    // One that is not there says why, and ours given up leaves the library what it makes.
+    let none = |why: &str| Err::<u32, _>(why.to_owned());
+    assert_eq!(filled(3, Generator::Fsr, &[Ok(1), none("no library"), Ok(1), Ok(1), Ok(5)]), Generator::Fsr);
+    assert_eq!(filled(3, Generator::Fsr, &[Ok(1), Ok(1), Ok(1), Ok(1), none("given up")]), Generator::Fsr);
+    // (A card without DLSS.)
+    assert_eq!(filled(1, Generator::Dlss, &[none("no RTX"), Ok(1), Ok(1), Ok(5), Ok(5)]), Generator::Mvfg);
 }
 
 #[test]

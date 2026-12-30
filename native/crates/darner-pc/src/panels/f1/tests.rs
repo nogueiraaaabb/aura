@@ -234,7 +234,7 @@ fn the_search_leads_to_the_benchmark(panels: &mut crate::panels::Panels) {
 }
 
 /// (Part of the test below: the menu is open.) In the middle and at a side.
-fn the_logs_zip_is_in_the_simple_footer(output: [u32; 2], pictures: Option<&Path>) {
+fn the_logs_zip_is_in_the_footer(output: [u32; 2], pictures: Option<&Path>) {
     use overlay::dmenu::{BarSpot, Hit, hit_at};
     for place in ["middle", "left"] {
         menu::set_value(state().as_mut().unwrap(), "menu_layout", Some(place));
@@ -245,7 +245,8 @@ fn the_logs_zip_is_in_the_simple_footer(output: [u32; 2], pictures: Option<&Path
         }
         let all: Vec<Hit> = (0..pane.size[1]).step_by(6).flat_map(|y| (0..pane.size[0]).step_by(12).map(move |x| (x, y))).filter_map(|(x, y)| hit_at((pane.at[0] + x, pane.at[1] + y))).collect();
         for button in [Hit::Bar(BarSpot::Zip), Hit::More, Hit::Bar(BarSpot::Close), Hit::Bar(BarSpot::Save), Hit::Bar(BarSpot::SaveMore)] {
-            assert!(all.contains(&button), "{place}: {button:?}");
+            // (In the narrow column the tools have their key and no place of their own.)
+            assert!(all.contains(&button) || (place, button) == ("left", Hit::More), "{place}: {button:?}");
         }
     }
     menu::set_value(state().as_mut().unwrap(), "menu_layout", None);
@@ -314,6 +315,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
     };
     assert!(!input_with_state(0, 0, &[]) && overlay::painted((output[0], output[1])).is_none());
     assert!(press(TOGGLE) && menu_open());
+    the_launcher_gets_every_row_of_the_picture();
 
     tools::list_clicks();
 
@@ -327,7 +329,7 @@ fn the_menu_opens_changes_what_it_shows_and_closes() {
         press(NEXT_PAGE);
     }
 
-    the_logs_zip_is_in_the_simple_footer(output, pictures.as_deref());
+    the_logs_zip_is_in_the_footer(output, pictures.as_deref());
 
     // A key that goes down and up at once counts once, however long nobody looks.
     let mut panels = crate::panels::Panels::default();
@@ -570,4 +572,21 @@ fn the_shader_heaps_row_goes_through_its_sizes() {
     // (A size of the player's own, from another program.)
     assert_eq!((extra::next_heap(Some(1536), false), extra::next_heap(Some(1536), true)), (2048, 1024));
     assert_eq!((extra::next_heap(Some(4096), false), extra::next_heap(Some(4096), true)), (2048, 2048));
+}
+
+/// The list the launcher's page is made from (`AURA_LIST`: where to; else only that there is one). In the language it was in again afterwards.
+fn the_launcher_gets_every_row_of_the_picture() {
+    let before = i18n::language();
+    for tag in ["pt-BR", "en", "es", "zh-CN", "ru", "tr"] {
+        i18n::set_language(Some(tag));
+        let rows = look::for_the_launcher(state().as_ref().unwrap());
+        for key in ["console", "resolution", "frame_generation", "display_mode", "gamma", "draw_distance", "tree_quality"] {
+            assert!(rows.iter().any(|r| r[2] == key && r.len() > 7), "{key}");
+        }
+        if let Some(to) = std::env::var_os("AURA_LIST") {
+            let text: Vec<_> = rows.iter().map(|r| r.iter().map(|x| x.replace(['\t', '\n', '\r'], " ")).collect::<Vec<_>>().join("\t")).collect();
+            std::fs::write(Path::new(&to).with_extension(tag), text.join("\n")).unwrap();
+        }
+    }
+    i18n::set_language(Some(before));
 }

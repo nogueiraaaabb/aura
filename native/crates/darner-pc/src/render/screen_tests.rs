@@ -781,6 +781,19 @@ fn a_library_makes_pictures_between_those_of_a_window() {
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let shown = frames::with_generated();
+    if intels && each > 1 {
+        // (It said that it makes fewer here: ours took over in play, and makes all that were asked for.)
+        println!("{shown:?} shown in the last second; {}", generate::status());
+        let s = lock(&screen.0);
+        assert!(s.shown == 40 && s.whys.is_empty() && s.generated.made() > 0 && s.chain.as_ref().is_some_and(|c| c.intel.is_none()), "{:?}", s.whys);
+        drop(s);
+        assert_eq!(generate::status(), format!("Frame generation: {}x by MVFG", each + 1));
+        generate::ask(0);
+        show(&planes);
+        let said = gpu.complaints();
+        assert!(said.is_empty(), "{}", said.join(" | "));
+        return;
+    }
     if intels {
         let s = lock(&screen.0);
         println!("{} of the engine's, {shown:?} shown in the last second; {:?}; {:?}; {}", s.shown, s.whys, s.chain.as_ref().and_then(|c| c.intel.as_ref()).map(xess::Proxy::line), generate::status());

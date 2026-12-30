@@ -268,7 +268,7 @@ In Native mode, `Darner\darner.exe` is the launcher. It starts a separate game p
 
 **Proxy DLLs** depend on which process loads them. `winmm.dll` and `xinput1_4.dll` beside the launcher are loaded into the game by their full path, before the mods and also with `DARNER_NO_MODS=1`; one beside the game (in `native\`) takes their place.
 
-`dxgi.dll` (ReShade) and `version.dll` are not loaded from beside the launcher: their place is the folder `native\`, beside the game. At startup the log names those that lie beside the launcher only. That a file is in `native\` does not prove that it loaded or that it works with the game.
+ReShade's, OptiScaler's and Special K's `dxgi.dll` or `version.dll` are not loaded from beside the launcher: their place is the folder `native\`, beside the game. At startup the log names those that lie beside the launcher only. Other mods' loaders of these names are loaded from beside the launcher too. That a file is in `native\` does not prove that it loaded or that it works with the game.
 
 ---
 

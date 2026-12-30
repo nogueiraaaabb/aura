@@ -41,16 +41,20 @@ float light_open(int2 pix, int2 last, float3 N, float3 pos, float z, float3 ray,
         const float far = dot(there, there);
         // (What lies less than some eight degrees over the surface is the surface: its normal is that of its bumps.)
         const float over = dot(there, N) / sqrt(far + 1e-6f) - 0.15f - 0.002f * z / sqrt(far + 1e-6f);
-        taken += depth == 0.0f ? 0.0f : max(over, 0.0f) * saturate(1.0f - far / (CREASE_REACH * CREASE_REACH));
+        // (What stands loose before the wall, as a person does, is before it along the eye's own way: it took light in a rim round his head that went with
+        // him. What a sofa or another wall keeps lies to the side.)
+        const float straight = dot(there, pos);
+        const float aside = 1.0f - straight * straight / (far * dot(pos, pos) + 1e-12f);
+        taken += depth == 0.0f ? 0.0f : max(over, 0.0f) * saturate(1.0f - far / (CREASE_REACH * CREASE_REACH)) * smoothstep(0.2f, 0.6f, aside);
     }
     return max(1.0f - CREASE_TAKES * taken / (float)CREASE_LOOKS, CREASE_LEAVES);
 }
 
 /// How far the light of the frames before may be off this frame's round the point: a share of it, and so many times what its mean may be off by chance.
 static const float FOLLOWS_SHARE = 0.15f;
-static const float FOLLOWS_CHANCE = 1.5f;
+static const float FOLLOWS_CHANCE = 2.0f;
 
-/// The light of the frames before (`was`, pressed), brought near this frame's on the same surface (nine points of its plane; `open`: what creases leave).
+/// The light of the frames before (`was`, pressed), brought near this frame's on the same surface (nine points of its plane, each of another probe; `open`: what creases leave).
 ///
 /// Without rays the light of a room comes from what the screen shows, and changes when the view turns. What a person hid a moment ago has this frame's light
 /// at once, and the wall beside it kept that of up to 32 frames before: at 17 frames a second his outline stood there for two seconds and went with the view.
@@ -62,7 +66,10 @@ float3 light_follows(int2 pix, int2 last, uint kind, float3 N, float3 pos, float
     [loop]
     for (int i = 0; i < 9; ++i)
     {
-        const int2 off = 4 * (int2(i % 3, i / 3) - 1);
+        // (The engine's probes stand 16 texels apart. Nine points round one of them had all the same few rays: what those found more in this frame than in
+        // the last looked like another light, and walls had patches that changed with every frame.)
+        int2 off = 17 * (int2(i % 3, i / 3) - 1);
+        off = select(or(pix + off < 0, pix + off > last), -off, off);
         const int2 at = pix + off;
         if (all(off == 0) || any(at < 0) || any(at > last))
         {
