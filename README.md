@@ -1,77 +1,93 @@
 # AURA
 
-> **(LEMBRANDO QUE ESTA BUILD FOI TESTADA E FEITA DIRETAMENTE PARA MEU PC "GTX1660 6GB, 16RAM, WIN10, DRIVER 621.57 E XEON E5 2640 V3)**
-> **(E CASO TENHA CONFIGURAÇÕES PRONTA NO SETTINGS.INI FORAM FEITAS TOTALMENTE PARA MINHA CONFIGURAÇÃO)**
+> **Baixar / Download:** NVIDIA GTX 16 / RTX: [AURA v2.0.0](https://github.com/nogueiraaaabb/aura/releases/tag/v2.0.0) · AMD RX 6000+: [AURA AMD v2.0.0](https://github.com/nogueiraaaabb/aura/releases/tag/v2.0.0-amd)
 >
-> **(NOTE: THIS BUILD WAS TESTED AND MADE FOR MY PC: GTX 1660 6GB, 16 GB RAM, WIN10, DRIVER 621.57, XEON E5-2640 V3)**
-> **(ANY READY-MADE SETTINGS IN SETTINGS.INI WERE MADE ENTIRELY FOR MY CONFIGURATION)**
-
-> **Placas / Cards:** NVIDIA GTX 16 / RTX: [AURA v1.1.2](https://github.com/nogueiraaaabb/aura/releases/tag/v1.1.2) · AMD RX 6000+: [AURA AMD v1.1.2](https://github.com/nogueiraaaabb/aura/releases/tag/v1.1.2-amd)
+> **Sem suporte / Not supported:** GTX 10xx, RX 580 / RX 570, RX 5000, Vega, processadores sem AVX2 / CPUs without AVX2.
 >
-> **Sem suporte / Not supported:** RX 580 / RX 570, GTX 10xx, processadores sem AVX2 / CPUs without AVX2.
->
-> O motor da v1.1.x fica no branch [`aura-engine`](https://github.com/nogueiraaaabb/aura/tree/aura-engine). / The v1.1.x engine is in the [`aura-engine`](https://github.com/nogueiraaaabb/aura/tree/aura-engine) branch.
+> **Código / Source:** o da v2.0.0 fica no branch [`aura-2.0.0`](https://github.com/nogueiraaaabb/aura/tree/aura-2.0.0); os arquivos deste branch são de uma versão anterior. / The v2.0.0 source is in the [`aura-2.0.0`](https://github.com/nogueiraaaabb/aura/tree/aura-2.0.0) branch; the files in this branch are from an earlier version.
 
-**AURA** is a fork of [larp](https://github.com/larpcity/larp), the Xbox Series to Windows Direct3D 12 compatibility layer, with additions from other community projects (see Credits). It is made for **NVIDIA GeForce GTX 16 series** cards (DXR tier 1.0, no hardware ray tracing).
+**AURA** é um programa de compatibilidade que transforma o jogo de Xbox Series que você já tem em um programa nativo de Windows.
 
-**AURA** é um fork do [larp](https://github.com/larpcity/larp), a camada de compatibilidade Xbox Series → Windows Direct3D 12, com complementos de outros projetos da comunidade (veja Créditos). Ele é feito para placas **NVIDIA GeForce GTX série 16** (DXR 1.0, sem ray tracing por hardware).
+**AURA** is a compatibility tool that turns the Xbox Series game you already own into a native Windows program.
 
-> AURA contains **no game files, code or assets**, and **no shader or pipeline cache**: each PC builds its own on the first start. / O AURA **não contém arquivos, código nem conteúdo do jogo**, nem **cache de shaders ou pipelines**: cada PC compila o seu na primeira abertura.
-
----
-
-## English
-
-### What AURA changes
-
-| Area | What it does |
-|---|---|
-| Software ray tracing | Runs on DXR 1.0 NVIDIA cards: ray walks always miss, and the 64 shaders those drivers refuse (error `0x80070057`) are left out |
-| Interior lighting without RT | Ambient light for interiors; a sunlit window no longer floods a room, less indoor haze |
-| Frame pacing | 20 real fps on an exact grid with even pacing (a late frame never shortens the next). Frame generation is included but off for now (stability first) |
-| Dynamic detail distance | Object detail distance follows the real frame rate to hold 20 fps |
-| Stable FPS over long sessions | On cards under 10 GB, the memory holding the game's render targets is kept on the card, so FPS no longer collapses after 15–90 minutes |
-| NVIDIA crash fix | `aura.cmd` checks the NVIDIA shader heap and sets it to 1024 MiB (asks for administrator once; prevents `0x887A0005`) |
-| Load/save crash fix | While the game holds play for streaming (load, save, cutscene) with its streaming memory full, memory is lent instead of refused (no `0x80000003` crash, no stuck screen after Save game) |
-
-### Install
-1. Download the zip for your card from [Releases](https://github.com/nogueiraaaabb/aura/releases) and extract all of it to a folder of yours.
-2. Open **`Aura Launcher.exe`** in the main folder (requires .NET Framework 4.8).
-3. On the files page, pick your game's **`game_scarlett_master.exe`** and apply.
-4. NVIDIA cards with 6 to 10 GB: in *Settings → AURA tools*, click the NVIDIA fix once (or run `fix-nvidia-crash-1024-ADMIN.cmd` as administrator).
-5. Start the game from the home page. The first start compiles pipelines for your card (slow, once).
-6. Coming from another version: keep your `saves` and `settings.ini` (in `data\7952987A`), delete the old folder, extract the new one and paste both back.
-
-Without the launcher: `bin\configure.cmd`, then `aura.cmd`.
+> O AURA **não contém arquivos, código nem conteúdo do jogo**: você precisa da sua própria cópia. / AURA contains **no game files, code or assets**: you need your own copy.
 
 ---
 
 ## Português (Brasil)
 
-### O que o AURA muda
+### O que tem na 2.0.0
 
 | Área | O que faz |
 |---|---|
-| Ray tracing em software | Roda em placas NVIDIA DXR 1.0: os raios sempre "erram" e os 64 shaders que esses drivers recusam (erro `0x80070057`) ficam de fora |
-| Luz de interiores sem RT | Luz ambiente nos interiores; janela ao sol não estoura mais a sala, menos névoa dentro de casa |
-| Ritmo de frames | 20 fps reais numa grade exata com ritmo uniforme (um frame atrasado não encurta o próximo). A geração de frames vem incluída mas desligada por enquanto (primeiro estabilizar) |
-| Distância de detalhe dinâmica | A distância de detalhe dos objetos acompanha o FPS real para segurar 20 fps |
-| FPS estável em sessões longas | Em placas com menos de 10 GB, a memória dos alvos de renderização do jogo fica presa na placa, e o FPS não despenca mais depois de 15–90 minutos |
-| Correção de crash NVIDIA | O `aura.cmd` confere o heap de shaders da NVIDIA e coloca em 1024 MiB (pede administrador uma vez; evita o `0x887A0005`) |
-| Correção do crash ao carregar/salvar | Quando o jogo segura a partida para carregar o mundo (carregar, salvar, cutscene) com a memória de streaming cheia, a memória é emprestada em vez de recusada (sem crash `0x80000003`, sem tela travada depois de Salvar jogo) |
+| Modo nativo | O jogo roda como um programa do Windows, montado na primeira abertura a partir dos arquivos da sua cópia |
+| Menu F10 | Visual do Aura Launcher, no idioma escolhido nele |
+| Painel F9 | No gráfico, cada travada aparece na cor do que a causou; **Last hitch** diz qual foi e quanto durou |
+| Upscaler | FSR ou OptiScaler em qualquer placa suportada; DLSS nas RTX |
+| Geração de quadros | FSR, Intel XeSS, MVFG (2x a 6x, sem baixar nada) ou ANR FG (2x, baixado pelo launcher); DLSS nas RTX 40 e 50 |
+| Correção de crash NVIDIA | Coloca o heap de shaders em 1024 MiB, para placas de 6 a 10 GB |
+
+### Requisitos
+- NVIDIA GTX 16xx / RTX ou AMD RX 6000 ou mais nova.
+- Processador com AVX2 e Windows 10 1909 ou mais novo.
+- RAM mais arquivo de paginação somando 32 GB ou mais, e uns 10 GB livres na pasta do AURA.
+- A sua própria cópia do jogo, versão 1.0.2.1 (Xbox Series).
 
 ### Instalação
-1. Baixe o zip da sua placa em [Releases](https://github.com/nogueiraaaabb/aura/releases) e extraia tudo numa pasta sua.
-2. Abra o **`Aura Launcher.exe`** da pasta principal (requer .NET Framework 4.8).
-3. Em **Arquivos**, escolha o **`game_scarlett_master.exe`** do seu jogo e clique em **Aplicar configurações**.
-4. Placas NVIDIA de 6 a 10 GB: em **Configurações → Ferramentas do AURA**, clique em **Correção NVIDIA** uma vez (ou rode `fix-nvidia-crash-1024-ADMIN.cmd` como administrador).
-5. Inicie o jogo na tela inicial. A primeira abertura compila as pipelines para a sua placa (demora, uma vez só).
-6. Vem de outra versão: guarde os `saves` e o `settings.ini` (em `data\7952987A`), exclua a pasta antiga, extraia a nova e cole os dois de volta.
+1. Baixe o zip da sua placa em [Releases](https://github.com/nogueiraaaabb/aura/releases) e extraia tudo numa pasta nova. Não extraia por cima de versão antiga.
+2. Vem de outra versão: copie a pasta `saves`, que fica em `data\7952987A`, para o mesmo lugar na pasta nova.
+3. Abra o **`Aura Launcher.exe`** e confira os **Requisitos do PC**.
+4. Em **Instalações**, escolha o **`game_scarlett_master.exe`** do seu jogo e clique em **Aplicar configurações**.
+5. Placas NVIDIA de 6 a 10 GB: na página inicial, em **Correção de crash NVIDIA**, clique em **Aplicar correção** (pede administrador).
+6. Clique em **Jogar**. A primeira abertura demora bastante, porque monta o jogo e prepara as pipelines. Não feche a janela.
 
-Sem o launcher: `bin\configure.cmd` e depois `aura.cmd`.
+Sem o launcher: `bin\configure.cmd` uma vez e depois `aura.cmd`.
+
+Encontrou um problema? Teste sem mods e sem overclock na placa, e mande a pasta `logs` inteira em [Issues](https://github.com/nogueiraaaabb/aura/issues).
 
 ---
-AURA is not affiliated with any of the projects above. / O AURA não tem vínculo com nenhum dos projetos acima.
 
-## License / Licença
-[GPL-3.0-or-later](LICENSE).
+## English
+
+### What is in 2.0.0
+
+| Area | What it does |
+|---|---|
+| Native mode | The game runs as a Windows program, built at the first start from the files of your own copy |
+| F10 menu | The Aura Launcher's look, in the language chosen there |
+| F9 panel | In the graph each hitch has the color of what caused it; **Last hitch** names it and says how long it took |
+| Upscaler | FSR or OptiScaler on any supported card; DLSS on RTX |
+| Frame generation | FSR, Intel XeSS, MVFG (2x to 6x, nothing to download) or ANR FG (2x, downloaded by the launcher); DLSS on RTX 40 and 50 |
+| NVIDIA crash fix | Sets the shader heap to 1024 MiB, for 6 to 10 GB cards |
+
+### Requirements
+- NVIDIA GTX 16xx / RTX, or AMD RX 6000 or newer.
+- A CPU with AVX2 and Windows 10 1909 or newer.
+- RAM plus page file adding up to 32 GB or more, and about 10 GB free in the AURA folder.
+- Your own copy of the game, version 1.0.2.1 (Xbox Series).
+
+### Install
+1. Download the zip for your card from [Releases](https://github.com/nogueiraaaabb/aura/releases) and extract all of it to a new folder. Do not extract over an old version.
+2. Coming from another version: copy the `saves` folder, which is in `data\7952987A`, to the same place in the new folder.
+3. Open **`Aura Launcher.exe`** and check **PC requirements**.
+4. In **Installations**, pick your game's **`game_scarlett_master.exe`** and click **Apply settings**.
+5. NVIDIA cards with 6 to 10 GB: on the home page, under **NVIDIA crash fix**, click **Apply fix** (it asks for administrator).
+6. Click **Play**. The first start takes a long time, because it builds the game and prepares the pipelines. Do not close the window.
+
+Without the launcher: `bin\configure.cmd` once, then `aura.cmd`.
+
+Found a problem? Test without mods and without a card overclock, and send the whole `logs` folder in [Issues](https://github.com/nogueiraaaabb/aura/issues).
+
+---
+
+## Créditos / Credits
+- **iBraga29**: Aura Launcher.
+- **[Darner](https://git.gtahub.st/TrustNo1/Darner)**, por / by TrustNo1 e colaboradores / and contributors: a AURA 2.0 é um fork dele / AURA 2.0 is a fork of it.
+- **Hustler**, por / by CoinTosser: a base do modo nativo do Darner / the base of Darner's native mode.
+- **[larp](https://github.com/larpcity/larp)**: a base de todos / the base of them all.
+- Todos os nomes e licenças / Every name and licence: [CREDITS](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/CREDITS.md), [NOTICE](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/NOTICE.md), [THIRD-PARTY-NOTICES](https://github.com/nogueiraaaabb/aura/blob/aura-2.0.0/THIRD-PARTY-NOTICES.md).
+
+O AURA não tem vínculo com esses projetos nem com a editora do jogo. / AURA is not affiliated with these projects or with the game's publisher.
+
+## Licença / License
+[GPL-3.0-or-later](LICENSE)
