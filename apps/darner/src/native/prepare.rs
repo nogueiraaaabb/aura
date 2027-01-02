@@ -232,6 +232,56 @@ pub(super) fn stop_later(folder: &Path) {
     let _ = std::fs::remove_file(&stop);
 }
 
+/// `AURA_PREPARE=1`: all that is made before play is made without a window and without the game, while the launcher goes on. How far it is stands in a
+/// file: this process (0: none any more), then done, of, pipelines made, of. [`stop_later`] ends it, as the next start does.
+pub(super) struct Behind {
+    file: PathBuf,
+    stop: PathBuf,
+    said: [u64; 4],
+    _lock: File,
+}
+
+impl Behind {
+    pub(super) fn asked() -> bool {
+        super::is_on(std::env::var("AURA_PREPARE").ok().as_deref(), None)
+    }
+
+    pub(super) fn begin(folder: &Path) -> Result<Behind> {
+        std::fs::create_dir_all(folder)?;
+        let lock = held(&folder.join(LOCK)).context("another one is at it")?;
+        let stop = folder.join(STOP);
+        let _ = std::fs::remove_file(&stop);
+        let mut behind = Behind { file: folder.join("preparing.txt"), stop, said: [u64::MAX; 4], _lock: lock };
+        behind.goes_on([0; 4]);
+        Ok(behind)
+    }
+
+    /// Whether to go on.
+    pub(super) fn goes_on(&mut self, far: [u64; 4]) -> bool {
+        if self.said != far {
+            self.said = far;
+            self.say(std::process::id());
+        }
+        !self.stop.exists()
+    }
+
+    fn say(&self, process: u32) {
+        let [done, of, made, all] = self.said;
+        let _ = super::put(&self.file, format!("{process} {done} {of} {made} {all}").as_bytes());
+    }
+
+    /// Everything is there.
+    pub(super) fn is_done(&mut self) {
+        self.said = [1, 1, self.said[3], self.said[3]];
+    }
+}
+
+impl Drop for Behind {
+    fn drop(&mut self) {
+        self.say(0);
+    }
+}
+
 // ---- What the two processes tell each other ----------------------------------------------------------------------------------------------
 
 /// How far it is: how many pipelines were looked at, how many are missing and made, and the same two by what they cost.
@@ -427,6 +477,32 @@ mod tests {
     use super::super::tests::Scratch;
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn behind_the_launcher_it_says_how_far_it_is_and_the_next_start_ends_it() {
+        let at = Scratch::new("behind-the-launcher");
+        let folder = at.0.join("native");
+        let said = || std::fs::read_to_string(folder.join("preparing.txt")).unwrap();
+        let mut behind = Behind::begin(&folder).unwrap();
+        assert!(Behind::begin(&folder).is_err(), "two at once");
+        assert!(behind.goes_on([3, 9, 1, 4]));
+        assert_eq!(said(), format!("{} 3 9 1 4", std::process::id()));
+        let next = std::thread::spawn({
+            let folder = folder.clone();
+            move || stop_later(&folder)
+        });
+        while behind.goes_on([3, 9, 1, 4]) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        drop(behind);
+        next.join().unwrap();
+        assert_eq!(said(), "0 3 9 1 4");
+        let mut behind = Behind::begin(&folder).unwrap();
+        behind.goes_on([8, 9, 3, 4]);
+        behind.is_done();
+        drop(behind);
+        assert_eq!(said(), "0 1 1 4 4");
+    }
 
     fn job(at: &Path) -> Job {
         Job { program: at.join("native/aura.exe"), threads: 9, log: None, card: "card one".into(), cache: at.join("cache") }

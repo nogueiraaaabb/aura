@@ -10,8 +10,10 @@
 //! When there is not enough of the card's memory for everybody, Windows puts away what counts least, and what was ever drawn into counts more than all the
 //! rest by itself: so the textures of the files went, which the picture is made of, and the forgotten ones stayed. What is surely over with counts least
 //! instead. Nothing of it is lost, and it counts as before from the moment something is done with it again.
-use std::sync::OnceLock;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::core::Interface;
@@ -31,13 +33,77 @@ const LATELY: u32 = 600;
 const PICTURES: usize = 8;
 const WIDE: u64 = 640;
 
-/// Whether the card is full is looked at after so many frames, and it is when less than so much is left of what Windows gives us: what is made then
+/// Whether the card is full is looked at after so many frames or so long a time, and it is when less than so much is left of what Windows gives us: what is made then
 /// lies outside, and Windows leaves it there.
 const LOOK: u32 = 30;
+const LOOK_TIME: Duration = Duration::from_millis(500);
 const LEFT: u64 = 512 << 20;
+/// On a card this close to full, a tenth of what Windows gives within these, what was written over waits by the clock already.
+const BEFORE: [u64; 2] = [256 << 20, 768 << 20];
 /// So many bytes go beside the card at a time, and so many textures.
 const AT_A_TIME: u64 = 32 << 20;
 const FEW: usize = 16;
+
+/// Frames nobody wrote a texture for until it may leave a full card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Waits {
+    /// One that was written over ([`WRITTEN_OVER`]).
+    pub(super) over: u32,
+    /// One that is a picture and no map of shadows or of the world.
+    pub(super) picture: u32,
+    pub(super) old: u32,
+}
+
+impl Waits {
+    pub(super) const FRAMES: Waits = Waits { over: WRITTEN_OVER, picture: OLD, old: OLD };
+
+    /// The same where Windows has some of our memory outside the card: by the clock, too. That is when frames take longest. What the map had drawn into
+    /// stayed for 3600 of them, a minute at sixty a second and a quarter of an hour at the four there were because it stayed. `within`: how many frames there
+    /// were in the last time. (Some have to have been: while the game stands still, nothing grows old.)
+    fn by_clock(within: impl Fn(Duration) -> u32) -> Waits {
+        let of = |seconds, least: u32, most: u32| within(Duration::from_secs(seconds)).clamp(least, most);
+        Waits { over: of(5, 30, WRITTEN_OVER), picture: of(20, 60, OLD), old: of(120, 300, OLD) }
+    }
+}
+
+/// When which frame was, about a second apart, for as long as [`Waits::by_clock`] asks.
+static FRAMES: Mutex<VecDeque<(Instant, u32)>> = Mutex::new(VecDeque::new());
+
+fn note(all: &mut VecDeque<(Instant, u32)>, at: Instant, frame: u32) {
+    if all.back().is_none_or(|b| at.saturating_duration_since(b.0) >= Duration::from_secs(1)) {
+        all.push_back((at, frame));
+        while all.len() > 130 {
+            all.pop_front();
+        }
+    }
+}
+
+/// Frames since so long ago; if nobody knows, as many as can be.
+fn within(all: &VecDeque<(Instant, u32)>, at: Instant, frame: u32, time: Duration) -> u32 {
+    all.iter().rev().find(|n| at.saturating_duration_since(n.0) >= time).map_or(u32::MAX, |n| frame.saturating_sub(n.1))
+}
+
+/// How long they wait now.
+pub(super) fn waits() -> Waits {
+    let over = super::strayed::bytes() >= super::strayed::WORTH_A_WORD || super::card::given().is_some_and(|[used, room]| used > room);
+    let soon = || super::card::given().is_some_and(|[used, room]| used + (room / 10).clamp(BEFORE[0], BEFORE[1]) > room);
+    if !over && !soon() {
+        return Waits::FRAMES;
+    }
+    let (all, at, frame) = (FRAMES.lock().unwrap_or_else(PoisonError::into_inner), Instant::now(), NOW.load(Relaxed));
+    let clock = Waits::by_clock(|time| within(&all, at, frame, time));
+    if over { clock } else { Waits { over: clock.over, ..Waits::FRAMES } }
+}
+
+/// How many of those that lie beside the card, with these sizes, come back to it in this frame: all, but on a full card no more than [`AT_A_TIME`] bytes.
+pub(super) fn come_back(sizes: impl Iterator<Item = u64>, full: bool) -> usize {
+    let mut all = 0;
+    sizes.take_while(|bytes| {
+        let first = all == 0;
+        all += bytes;
+        !full || first || all <= AT_A_TIME
+    }).count()
+}
 
 /// Frames since the start.
 static NOW: AtomicU32 = AtomicU32::new(0);
@@ -45,13 +111,20 @@ static NOW: AtomicU32 = AtomicU32::new(0);
 /// A frame ended. Its number, when it is time to look for old ones.
 pub(super) fn frame() -> Option<u32> {
     let now = NOW.fetch_add(1, Relaxed) + 1;
+    note(&mut FRAMES.lock().unwrap_or_else(PoisonError::into_inner), Instant::now(), now);
     now.is_multiple_of(EVERY).then_some(now)
 }
 
 /// The frame's number, when it is time to look whether the card is full, and it is.
 pub(super) fn full() -> Option<u32> {
     let now = NOW.load(Relaxed);
-    (now.is_multiple_of(LOOK) && super::card::memory_to_fill().is_some_and(|[used, room]| used + LEFT > room)).then_some(now)
+    static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut looked = LOOKED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !now.is_multiple_of(LOOK) && looked.is_some_and(|at| at.elapsed() < LOOK_TIME) {
+        return None;
+    }
+    *looked = Some(Instant::now());
+    (super::card::memory_to_fill().is_some_and(|[used, room]| used + LEFT > room)).then_some(now)
 }
 
 /// A size as the one it is counted with: the second set of pictures is rounded up to 32, 3840x2176 beside a frame of 3840x2160.
@@ -137,6 +210,11 @@ pub(super) fn over_with(all: &[Lies], now: u32) -> Vec<bool> {
     all.iter().map(|l| (now.saturating_sub(l.last) >= OLD_PICTURE && picture(l)) || (is_old(l.last, now) && written_over(l, all))).collect()
 }
 
+/// What is square is as a rule a map of shadows or of the world, which is read without being written.
+pub(super) fn is_picture(size: [u64; 2]) -> bool {
+    size[0] >= WIDE && size[0] != size[1]
+}
+
 /// Another of `all` was written since in the same memory of the engine's.
 pub(super) fn written_over(l: &Lies, all: &[Lies]) -> bool {
     l.at != 0 && all.iter().any(|o| o.last > l.last && o.at != 0 && o.at < l.at.saturating_add(l.bytes) && l.at < o.at.saturating_add(o.bytes))
@@ -212,6 +290,8 @@ pub(super) struct Idle {
     pub(super) back: u32,
     /// Nothing of it is left on the console ([`written_over`]).
     pub(super) over: bool,
+    /// Wide, and not square ([`is_picture`]).
+    pub(super) picture: bool,
 }
 
 /// So much of the PC's memory stays free at the least when what is over with goes there.
@@ -219,14 +299,15 @@ const LEAST: u64 = 512 << 20;
 
 /// Of these those that may go beside the card with `left` bytes of the PC's memory free. With little of it only what is over with: a full card has Windows
 /// put as much there anyway, but what it takes is not what nobody wants. (12-29: a PC of 16 GB that began to play with 8.7 free let nothing go for nine
-/// minutes, and Windows put 752 MiB away.)
-pub(super) fn with_room(of: &Idle, left: u64) -> bool {
-    left >= of.bytes + if of.over { LEAST } else { super::limit::OTHERS } + AT_A_TIME
+/// minutes, and Windows put 752 MiB away.) `outside`: so much Windows did put there; in its place something else comes back to the card.
+pub(super) fn with_room(of: &Idle, left: u64, outside: u64) -> bool {
+    left >= of.bytes + if of.over || outside >= of.bytes + AT_A_TIME { LEAST } else { super::limit::OTHERS } + AT_A_TIME
 }
 
-/// Which of these go beside the card now: those nobody wrote for [`OLD`], or [`WRITTEN_OVER`], the largest first. One that came back stays twice as long each time.
-pub(super) fn go_beside(all: &[Idle], now: u32) -> Vec<usize> {
-    let mut old: Vec<usize> = (0..all.len()).filter(|&i| now.saturating_sub(all[i].last) >= (if all[i].over { WRITTEN_OVER } else { OLD }) << all[i].back.min(8)).collect();
+/// Which of these go beside the card now: those nobody wrote for as long as `waits` says, the largest first. One that came back stays twice as long each time.
+pub(super) fn go_beside(all: &[Idle], now: u32, waits: Waits) -> Vec<usize> {
+    let wait = |of: &Idle| if of.over { waits.over } else if of.picture { waits.picture } else { waits.old };
+    let mut old: Vec<usize> = (0..all.len()).filter(|&i| now.saturating_sub(all[i].last) >= wait(&all[i]) << all[i].back.min(8)).collect();
     old.sort_by_key(|&i| std::cmp::Reverse(all[i].bytes));
     let mut bytes = 0;
     old.retain(|&i| {
@@ -328,22 +409,54 @@ mod tests {
     #[test]
     fn the_largest_old_ones_go_beside_the_card_a_few_at_a_time() {
         const MIB: u64 = 1 << 20;
-        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false };
+        let idle = |mib: u64, ago: u32, back: u32| Idle { bytes: mib * MIB, last: NOW_IS - ago, back, over: false, picture: false };
         let all = [idle(8, OLD, 0), idle(60, OLD - 1, 0), idle(16, 2 * OLD, 0), idle(12, OLD, 0), idle(20, OLD, 1), idle(1, 9 * OLD, 0)];
-        assert_eq!(go_beside(&all, NOW_IS), [2, 3, 5], "32 MiB at a time, and what is written or came back lately stays");
-        assert_eq!(go_beside(&[idle(20, 2 * OLD, 1), idle(20, 2 * OLD, 2), idle(20, 4 * OLD, 2)], NOW_IS), [0]);
-        assert_eq!(go_beside(&[idle(127, OLD, 0), idle(1, OLD, 0)], NOW_IS), [0], "one goes however large it is");
-        assert_eq!(go_beside(&[idle(1, OLD, 0); 40], NOW_IS).len(), 16);
-        assert!(go_beside(&all[1..2], NOW_IS).is_empty());
+        assert_eq!(go_beside(&all, NOW_IS, Waits::FRAMES), [2, 3, 5], "32 MiB at a time, and what is written or came back lately stays");
+        assert_eq!(go_beside(&[idle(20, 2 * OLD, 1), idle(20, 2 * OLD, 2), idle(20, 4 * OLD, 2)], NOW_IS, Waits::FRAMES), [0]);
+        assert_eq!(go_beside(&[idle(127, OLD, 0), idle(1, OLD, 0)], NOW_IS, Waits::FRAMES), [0], "one goes however large it is");
+        assert_eq!(go_beside(&[idle(1, OLD, 0); 40], NOW_IS, Waits::FRAMES).len(), 16);
+        assert!(go_beside(&all[1..2], NOW_IS, Waits::FRAMES).is_empty());
         let over = |ago: u32, back: u32| Idle { over: true, ..idle(8, ago, back) };
-        assert_eq!(go_beside(&[over(WRITTEN_OVER, 0), over(WRITTEN_OVER - 1, 0), over(WRITTEN_OVER, 1), idle(8, WRITTEN_OVER, 0)], NOW_IS), [0]);
+        assert_eq!(go_beside(&[over(WRITTEN_OVER, 0), over(WRITTEN_OVER - 1, 0), over(WRITTEN_OVER, 1), idle(8, WRITTEN_OVER, 0)], NOW_IS, Waits::FRAMES), [0]);
+    }
+
+    /// The map is closed on a card that is over its memory, at four frames a second: what it was drawn into goes within half a minute, not after 15.
+    #[test]
+    fn frames_that_take_long_do_not_keep_what_nobody_wants() {
+        let (start, mut all) = (Instant::now(), VecDeque::new());
+        let second = Duration::from_secs(1);
+        // Ten minutes at sixty a second, then thirty seconds at four.
+        (0..600u32).for_each(|n| note(&mut all, start + second * n, n * 60));
+        let closed = 600 * 60;
+        (0..=30u32).for_each(|n| note(&mut all, start + second * (600 + n), closed + n * 4));
+        let (at, now) = (start + second * 630, closed + 120);
+        let waits = Waits::by_clock(|time| within(&all, at, now, time));
+        assert_eq!(waits, Waits { over: 30, picture: 80, old: OLD });
+        let map = Idle { bytes: 8 << 20, last: closed, back: 0, over: false, picture: true };
+        assert_eq!((go_beside(&[map], now, waits).len(), go_beside(&[map], now, Waits::FRAMES).len()), (1, 0));
+        // A map of shadows is read all that time without being written: it stays.
+        assert!(go_beside(&[Idle { picture: false, ..map }], now, waits).is_empty());
+        // At sixty a second, and while the game stood still.
+        let steady: VecDeque<_> = (0..130u32).map(|n| (start + second * n, n * 60)).collect();
+        assert_eq!(Waits::by_clock(|time| within(&steady, start + second * 130, 7800, time)), Waits { over: 300, picture: 1200, old: OLD });
+        assert_eq!(Waits::by_clock(|_| 0), Waits { over: 30, picture: 60, old: 300 });
+        assert_eq!(Waits::by_clock(|time| within(&VecDeque::new(), start, 5, time)), Waits::FRAMES);
+        assert!(is_picture([1920, 1080]) && !is_picture([2048, 2048]) && !is_picture([320, 200]));
+    }
+
+    #[test]
+    fn a_full_card_gets_them_back_a_few_at_a_time() {
+        let sizes = || [20u64, 10, 10, 1].into_iter().map(|m| m << 20);
+        assert_eq!([come_back(sizes(), false), come_back(sizes(), true), come_back([64 << 20, 1].into_iter(), true), come_back([].into_iter(), true)], [4, 2, 1, 0]);
     }
 
     #[test]
     fn with_little_memory_in_the_pc_only_what_is_over_with_goes() {
-        let of = |over| Idle { bytes: 8 << 20, last: 0, back: 0, over };
-        let goes = |mib: u64| [with_room(&of(true), mib << 20), with_room(&of(false), mib << 20)];
+        let of = |over| Idle { bytes: 8 << 20, last: 0, back: 0, over, picture: false };
+        let goes = |mib: u64| [with_room(&of(true), mib << 20, 0), with_room(&of(false), mib << 20, 0)];
         assert_eq!([4096, 1500, 500, 0].map(goes), [[true, true], [true, false], [false, false], [false, false]]);
+        // (What Windows has put there already is as much: one changes places with the other.)
+        assert!(with_room(&of(false), 1500 << 20, 64 << 20) && !with_room(&of(false), 1500 << 20, 32 << 20) && !with_room(&of(false), 500 << 20, 1 << 30));
     }
 
     #[test]

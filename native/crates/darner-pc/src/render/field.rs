@@ -25,8 +25,7 @@ const TILES: u32 = (BLOCK / TILE) as u32;
 pub(super) const ALIGN: u64 = 256;
 /// Frames after which no list uses what was given back any more.
 pub(super) const FRAMES: u64 = 6;
-/// Frames a block keeps its memory with nothing in it, if that is not too long ([`card::is_done_with`]). (Whoever drives through a town comes for it
-/// again at once.)
+/// How long a block keeps its memory with nothing in it: in tests so many frames. (Whoever drives through a town comes for it again at once.)
 const KEPT: u64 = 300;
 
 /// See the module. Places are counted from its beginning.
@@ -233,7 +232,7 @@ impl Field {
             }
         }
         let mut freed = Vec::new();
-        while b.empty.front().is_some_and(|&(since, _, at)| since + KEPT <= now || card::is_done_with(at)) {
+        while b.empty.front().is_some_and(|&(since, _, at)| if cfg!(test) { since + KEPT <= now } else { at.elapsed() >= super::space::KEPT_TIME }) {
             let (since, n, _) = b.empty.pop_front().expect("just seen");
             // (Used again since: if it ran empty again, that is written down behind this one.)
             let again = b.empty.iter().any(|&(later, m, _)| m == n && later > since);

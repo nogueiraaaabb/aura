@@ -197,11 +197,12 @@ const TOLD: u64 = 64;
 /// many, of which the start makes three quarters. 361 long frames became 121. This program took about 2 GB more.)
 ///
 /// (Another with 16 GB had a little under 10 of them free here: of 11,377 made in 13 minutes 7,424 went again with [`KEPT`], and frames waited 29 s for
-/// them, though it had drawn with 4,910 in all its runs. Half as many more hold all of those.)
+/// them, though it had drawn with 4,910 in all its runs. Half as many more hold all of those. With under 6 GB free it is no other: of eight plays of
+/// that PC in a day the five with [`KEPT`] took 3,328 to 7,424 away and waited 14 to 29 s, the three with half as many more none and 0.2 to 1.9 s.)
 pub(crate) fn kept_with(memory: u64, free: u64) -> usize {
     match memory >> 30 {
         14..20 if free >> 30 >= 10 => 2 * KEPT,
-        14..20 if free >> 30 >= 6 => KEPT * 3 / 2,
+        14..20 => KEPT * 3 / 2,
         0..20 => KEPT,
         20..44 => 2 * KEPT,
         _ => 4 * KEPT,
@@ -1723,10 +1724,10 @@ pub(crate) mod tests {
     fn a_pc_with_more_memory_keeps_more_of_them() {
         // Windows says a little less than there is.
         let kept = |gb: u64, free: u64| kept_with((gb << 30) - (900 << 20), free << 30);
-        assert_eq!([8, 16, 32, 64].map(|gb| kept(gb, 4)), [KEPT, KEPT, 2 * KEPT, 4 * KEPT]);
-        assert_eq!([5, 6, 9].map(|free| kept(16, free)), [KEPT, KEPT * 3 / 2, KEPT * 3 / 2]);
+        assert_eq!([8, 16, 32, 64].map(|gb| kept(gb, 4)), [KEPT, KEPT * 3 / 2, 2 * KEPT, 4 * KEPT]);
+        assert_eq!([1, 6, 9].map(|free| kept(16, free)), [KEPT * 3 / 2; 3]);
         // 16 GB with most of it free have room for twice as many, 12 GB never.
-        assert_eq!([(16, 5), (16, 10), (12, 11), (32, 24)].map(|(gb, free)| kept(gb, free)), [KEPT, 2 * KEPT, KEPT, 2 * KEPT]);
+        assert_eq!([(16, 5), (16, 10), (12, 11), (32, 24)].map(|(gb, free)| kept(gb, free)), [KEPT * 3 / 2, 2 * KEPT, KEPT, 2 * KEPT]);
         assert!(kept_here() >= KEPT);
         // A thread that sleeps is not at work.
         let at_work = AtWork::now();

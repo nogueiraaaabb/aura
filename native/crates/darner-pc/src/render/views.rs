@@ -589,6 +589,21 @@ impl Views {
         }
     }
 
+    /// A slot of ours that shows all of a texture of ours, to be read or written.
+    pub(super) fn shows(&self, slot: u32, texture: &ID3D12Resource, written: bool) {
+        self.says(slot, 0, 0, 0, 0);
+        for h in [&self.plain, &self.seen] {
+            // SAFETY: a view of a live texture in our own heap.
+            unsafe {
+                if written {
+                    self.device.CreateUnorderedAccessView(texture, None, None, h.at(slot));
+                } else {
+                    self.device.CreateShaderResourceView(texture, None, h.at(slot));
+                }
+            }
+        }
+    }
+
     fn raw(&self, slot: u32, buffer: &ID3D12Resource, first: u64, dwords: u32) {
         let desc = D3D12_SHADER_RESOURCE_VIEW_DESC {
             Format: DXGI_FORMAT_R32_TYPELESS,

@@ -130,6 +130,10 @@ pub(crate) fn is_on(asked: Option<&str>, kept: Option<&str>) -> bool {
 
 fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &Path, log: Option<&Path>, threads: usize, cvv: bool) -> Result<()> {
     let program = folder.join(PROGRAM);
+    let mut behind = if prepare::Behind::asked() { Some(prepare::Behind::begin(folder)?) } else { None };
+    if behind.is_some() && runs(&program) {
+        bail!("the game is running: what it lacks is made when it is closed");
+    }
     let bytes = std::fs::read(game).with_context(|| format!("reading {}", game.display()))?;
     let build = blake3::hash(&bytes).to_hex();
     if build.as_str() != BUILD {
@@ -161,10 +165,11 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         };
     if renew {
         // (Before the long work, so that nobody has to wait for the question; so is the next.)
-        if !files::go_on(game, folder) {
+        if behind.is_none() && !files::go_on(game, folder) {
             return Ok(());
         }
         if let Some(data) = crate::title::settings_file(game).as_deref().and_then(Path::parent)
+            && behind.is_none()
             && !crate::profile_pick::before_play(data)
         {
             return Ok(());
@@ -181,12 +186,14 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             println!("native         Windows lacks {}: the game's own go beside its program", put.join(", "));
         }
         // NVIDIA's and AMD's files this start would use and lacks: asked for before the long work.
-        crate::sdk_offer::at_start(game);
+        if behind.is_none() {
+            crate::sdk_offer::at_start(game);
+        }
         // (The player may keep Darner's pipelines elsewhere than in the cache.)
         let mut from = crate::pipeline_list::lists_in(&config.cache_dir.join("pipelines"));
         from.extend(crate::left_over::list_of(game).filter(|darners| !from.contains(darners)));
         list(folder, game, &from);
-        if !make(game, folder, &made_for, &job)? {
+        if !make(game, folder, &made_for, &job, &mut behind)? {
             return Ok(());
         }
         if wants_raw(crate::title::settings_file(game).as_deref(), |var| std::env::var(var).ok()) && making::wants_raw(folder, &made_for) {
@@ -253,7 +260,7 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
         } else {
             let mut other = job.command("native-prepare")?;
             around(&mut other)?;
-            match preload_ui::show(other, &PREPARING) {
+            match look_at(other, &PREPARING, &mut behind) {
                 Outcome::Finished(Ok(ended)) if ended.success() => later = first.then_some(true),
                 Outcome::Finished(ended) => {
                     let why = preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string()));
@@ -272,9 +279,16 @@ fn native(game: &Path, console: Option<crate::Console>, beside: &Path, folder: &
             break;
         }
         println!("native         the file of the game's programs came to harm on the disk since it was made");
-        if !make(game, folder, &made_for, &job)? {
+        if !make(game, folder, &made_for, &job, &mut behind)? {
             return Ok(());
         }
+    }
+    if let Some(mut behind) = behind {
+        if skipped.is_empty() {
+            behind.is_done();
+        }
+        println!("native         {}", if skipped.is_empty() { "everything is ready" } else { "the next time goes on there" });
+        return Ok(());
     }
     let mut run = Command::new(&program);
     around(&mut run)?;
@@ -412,7 +426,7 @@ fn list(folder: &Path, game: &Path, from: &[PathBuf]) {
 
 /// Has the files made that are missing or of another version, in a process of its own, with the window. Whether they are there now: the player may have
 /// ended it, and the next start goes on there.
-fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<bool> {
+fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job, behind: &mut Option<prepare::Behind>) -> Result<bool> {
     let missing = making::missing(folder, build, &making::STEPS);
     if missing.is_empty() {
         return Ok(true);
@@ -421,13 +435,21 @@ fn make(game: &Path, folder: &Path, build: &str, job: &prepare::Job) -> Result<b
     println!("native         made from the game's files now: {}", missing.iter().map(|step| step.file).collect::<Vec<_>>().join(", "));
     let mut other = Command::new(std::env::current_exe()?);
     other.arg("native-make").args([game, folder]).arg(build);
-    Ok(match preload_ui::show(other, if job.has_list() { &MAKING_KNOWN } else { &MAKING_FIRST }) {
+    Ok(match look_at(other, if job.has_list() { &MAKING_KNOWN } else { &MAKING_FIRST }, behind) {
         Outcome::Finished(Ok(ended)) if ended.success() => true,
         Outcome::Finished(ended) => {
             bail!("the files were not made: {}", preload_ui::why().unwrap_or_else(|| ended.map_or_else(|e| e.to_string(), |ended| ended.to_string())))
         }
         Outcome::PlayNow | Outcome::Quit => false,
     })
+}
+
+/// Runs a process that says how far it is: with its window, or behind the launcher.
+fn look_at(other: Command, look: &'static Look, behind: &mut Option<prepare::Behind>) -> Outcome {
+    match behind {
+        Some(behind) => preload_ui::unseen(other, |far| behind.goes_on(far)),
+        None => preload_ui::show(other, look),
+    }
 }
 
 /// Whether the native program will take the raw forms of the programs behind the reflections: Ray Reconstruction and raw reflections are both on, by the

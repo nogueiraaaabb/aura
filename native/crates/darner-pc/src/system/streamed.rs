@@ -136,6 +136,19 @@ impl Free {
         Some(at)
     }
 
+    /// The highest one.
+    fn take_last(&mut self, order: usize) -> Option<u32> {
+        let (_, at, mut have) = (order..ORDERS).filter_map(|k| self.0[k].last().map(|&at| (at + (1 << k), at, k))).max()?;
+        self.0[have].remove(&at);
+        let mut at = at;
+        while have > order {
+            have -= 1;
+            self.0[have].insert(at);
+            at += 1 << have;
+        }
+        Some(at)
+    }
+
     fn give(&mut self, mut at: u32, mut order: usize) {
         while order + 1 < ORDERS && self.0[order].remove(&(at ^ 1 << order)) {
             at &= !(1 << order);
@@ -145,61 +158,59 @@ impl Free {
     }
 }
 
-/// The pages that came back and still have their memory.
-struct Kept {
-    is: Box<[u64]>,
+/// A block nobody has: its first page, its order and side ([`lane`]), and how many of its pages have memory.
+type Came = (u32, usize, u32);
+
+/// An order for the processor or for the card. What the card reads lies at the upper end of the range and what the processor does at the lower one: the
+/// card's memory goes by address, and with the processor's between, no stretch of its map was ever all its own. (AURA's own.)
+fn lane(order: usize, side: Side) -> usize {
+    order + if side == Side::Card { ORDERS } else { 0 }
+}
+
+/// Blocks that came back and still have their memory. They are handed out first, for Windows takes its time to give some and to take it; and they are not
+/// in [`Free`], so that nobody is given a page while its memory goes. (AURA's own.)
+struct Warm {
+    /// By order, as they came.
+    of: [BTreeMap<u64, (u32, u32)>; 2 * ORDERS],
+    number: u64,
     pages: u32,
-    /// As they came. (What is no longer kept stays in here until its turn comes.)
-    order: VecDeque<(u32, u32)>,
     most: u32,
 }
 
-impl Kept {
-    fn new(pages: u32, most: u32) -> Kept {
-        Kept { is: vec![0; (pages as usize).div_ceil(64)].into(), pages: 0, order: VecDeque::new(), most }
+impl Warm {
+    /// So many of an order are looked at for one that fits better.
+    const NEAR: usize = 32;
+
+    fn new(most: u32) -> Warm {
+        Warm { of: std::array::from_fn(|_| BTreeMap::new()), number: 0, pages: 0, most }
     }
 
-    fn has(&self, page: u32) -> bool {
-        self.is[(page / 64) as usize] & 1 << (page % 64) != 0
-    }
-
-    /// `pages` from `page` on are in use again. Whether all of them have memory.
-    fn take(&mut self, page: u32, pages: u32) -> bool {
-        let mut had = 0;
-        for p in page..page + pages {
-            if self.has(p) {
-                self.is[(p / 64) as usize] &= !(1 << (p % 64));
-                had += 1;
-            }
-        }
-        self.pages -= had;
-        had == pages
-    }
-
-    /// They came back. `gone` gets those that have waited the longest, once there are too many: what is no longer kept has no memory.
-    fn give(&mut self, page: u32, pages: u32, mut gone: impl FnMut(u32, u32)) {
-        for p in page..page + pages {
-            self.is[(p / 64) as usize] |= 1 << (p % 64);
-        }
+    fn give(&mut self, (page, lane, pages): Came) {
+        self.number += 1;
+        self.of[lane].insert(self.number, (page, pages));
         self.pages += pages;
-        self.order.push_back((page, pages));
-        while self.pages > self.most {
-            let Some((from, n)) = self.order.pop_front() else { return };
-            let mut run = 0;
-            for p in from..from + n {
-                if self.has(p) {
-                    self.is[(p / 64) as usize] &= !(1 << (p % 64));
-                    self.pages -= 1;
-                    run += 1;
-                } else if run != 0 {
-                    gone(p - run, run);
-                    run = 0;
-                }
-            }
-            if run != 0 {
-                gone(from + n - run, run);
-            }
+    }
+
+    /// One of the last that came, with memory in no more than `pages` of its pages, and in how many it has some.
+    fn take(&mut self, lane: usize, pages: u32) -> Option<(u32, u32)> {
+        let all = self.of.get_mut(lane)?;
+        let (&number, _) = all.iter().rev().take(Self::NEAR).filter(|(_, of)| of.1 <= pages).max_by_key(|(n, of)| (of.1, **n))?;
+        let (page, have) = all.remove(&number)?;
+        self.pages -= have;
+        Some((page, have))
+    }
+
+    /// Those that have waited the longest, until no more than `most` pages are left.
+    fn over(&mut self, most: u32) -> Vec<Came> {
+        let mut gone = Vec::new();
+        while self.pages > most {
+            let first = (0..self.of.len()).filter_map(|lane| Some((*self.of[lane].first_key_value()?.0, lane))).min();
+            let Some((number, lane)) = first else { break };
+            let Some((page, pages)) = self.of[lane].remove(&number) else { break };
+            self.pages -= pages;
+            gone.push((page, lane, pages));
         }
+        gone
     }
 }
 
@@ -263,7 +274,9 @@ struct Pool {
     at: usize,
     pages: u32,
     free: Free,
-    kept: Kept,
+    warm: Warm,
+    /// Blocks whose memory is to go back to Windows ([`cool`]).
+    going: Vec<Came>,
     blocks: BTreeMap<u32, Block>,
     shared: BTreeMap<u32, Shared>,
     /// For each side and length of the longest free run: the shared pages that have it.
@@ -293,7 +306,8 @@ impl Pool {
             at,
             pages,
             free: Free::new(pages),
-            kept: Kept::new(pages, (KEPT / PAGE) as u32),
+            warm: Warm::new((KEPT / PAGE) as u32),
+            going: Vec::new(),
             blocks: BTreeMap::new(),
             shared: BTreeMap::new(),
             room: std::array::from_fn(|_| std::array::from_fn(|_| BTreeSet::new())),
@@ -334,15 +348,28 @@ impl Pool {
     }
 
     /// 2^`order` pages, `pages` of them with memory.
-    fn take(&mut self, order: usize, pages: u32) -> Option<u32> {
+    fn take(&mut self, order: usize, pages: u32, side: Side) -> Option<u32> {
         self.land();
-        let page = if order < ORDERS { self.free.take(order) } else { None };
-        let Some(page) = page else {
+        if order >= ORDERS {
+            self.counts.no_room += 1;
+            return None;
+        }
+        let lane = lane(order, side);
+        let warm = self.warm.take(lane, pages);
+        let fresh = |pool: &mut Pool| if side == Side::Card { pool.free.take_last(order) } else { pool.free.take(order) };
+        let found = warm.or_else(|| fresh(self).map(|page| (page, 0))).or_else(|| {
+            // (What is warm may be all there is.)
+            let these = [std::mem::take(&mut self.going), self.warm.over(0)].concat();
+            self.empty(&these);
+            self.cold(&these);
+            fresh(self).map(|page| (page, 0))
+        });
+        let Some((page, have)) = found else {
             self.counts.no_room += 1;
             return None;
         };
-        if !self.kept.take(page, pages) && !memory::commit(self.address(page), pages as usize * PAGE) {
-            self.free.give(page, order);
+        if have < pages && !memory::commit(self.address(page), pages as usize * PAGE) {
+            if have == 0 { self.free.give(page, order) } else { self.warm.give((page, lane, have)) }
             self.counts.no_room += 1;
             return None;
         }
@@ -351,32 +378,40 @@ impl Pool {
     }
 
     /// Pages that nobody has any more.
-    fn give(&mut self, page: u32, order: usize, pages: u32) {
+    fn give(&mut self, page: u32, lane: usize, pages: u32) {
         self.discharge(pages);
         if (self.awaited)(self.address(page), pages as usize * PAGE) {
             self.counts.landed_late += 1;
-            self.landing.push((page, order, pages));
+            self.landing.push((page, lane, pages));
         } else {
-            self.rest(page, order, pages);
+            self.rest(page, lane, pages);
         }
     }
 
-    fn rest(&mut self, page: u32, order: usize, pages: u32) {
-        let at = self.at;
-        self.kept.give(page, pages, |page, pages| memory::empty(at + page as usize * PAGE, pages as usize * PAGE));
-        self.free.give(page, order);
+    fn rest(&mut self, page: u32, lane: usize, pages: u32) {
+        self.warm.give((page, lane, pages));
+        self.going.extend(self.warm.over(self.warm.most));
+    }
+
+    fn empty(&self, these: &[Came]) {
+        these.iter().for_each(|&(page, _, pages)| memory::empty(self.address(page), pages as usize * PAGE));
+    }
+
+    /// These have no memory any more.
+    fn cold(&mut self, these: &[Came]) {
+        these.iter().for_each(|&(page, lane, _)| self.free.give(page, lane % ORDERS));
     }
 
     /// Those into which nothing is read any more.
     fn land(&mut self) {
         let mut i = 0;
         while i < self.landing.len() {
-            let (page, order, pages) = self.landing[i];
+            let (page, lane, pages) = self.landing[i];
             if (self.awaited)(self.address(page), pages as usize * PAGE) {
                 i += 1;
             } else {
                 self.landing.swap_remove(i);
-                self.rest(page, order, pages);
+                self.rest(page, lane, pages);
             }
         }
     }
@@ -384,7 +419,7 @@ impl Pool {
     fn block(&mut self, bytes: u64, side: Side) -> Option<usize> {
         let pages = pages_of(bytes);
         let order = Free::order_for(pages);
-        let page = self.take(order, pages)?;
+        let page = self.take(order, pages, side)?;
         self.blocks.insert(page, Block { order, slots: slots_of(bytes), side });
         Some(self.address(page))
     }
@@ -397,7 +432,7 @@ impl Pool {
         }
         if used == 0 {
             self.shared.remove(&page);
-            self.give(page, 0, 1);
+            self.give(page, lane(0, side), 1);
         } else {
             room[longest_run(used) as usize].insert(page);
             self.shared.insert(page, Shared { side, used });
@@ -411,7 +446,7 @@ impl Pool {
         let (page, used) = match page {
             Some(page) => (page, self.shared[&page].used),
             None if !self.allowed(PAGE as u64 + promised) => return None,
-            None => (self.take(0, 1)?, 0),
+            None => (self.take(0, 1, side)?, 0),
         };
         let slot = first_run(used, n)?;
         self.share(page, side, used | mask(slot, n));
@@ -462,7 +497,7 @@ impl Pool {
         if let Some(page) = first.filter(|page| slot == 0 && self.blocks.get(page).is_some_and(|block| block.slots == slots))
             && let Some(block) = self.blocks.remove(&page)
         {
-            return self.give(page, block.order, block.pages());
+            return self.give(page, lane(block.order, block.side), block.pages());
         }
         // Page by page.
         let pieces = |page: u32| {
@@ -697,6 +732,19 @@ extern "system" fn hand_out(_orders: usize, list: *mut u8) -> bool {
     false
 }
 
+/// What has waited the longest gives its memory back to Windows. That takes its time: it happens outside the lock, and nobody is given the pages before.
+fn cool(mut all: MutexGuard<'static, Pool>) {
+    let (these, at) = (std::mem::take(&mut all.going), all.at);
+    drop(all);
+    if these.is_empty() {
+        return;
+    }
+    these.iter().for_each(|&(page, _, pages)| memory::empty(at + page as usize * PAGE, pages as usize * PAGE));
+    if let Some(mut all) = pool() {
+        all.cold(&these);
+    }
+}
+
 /// It is done with a list.
 extern "system" fn give_back(_orders: usize, list: *mut u8) {
     // SAFETY: the engine's list, which is this call's.
@@ -710,6 +758,7 @@ extern "system" fn give_back(_orders: usize, list: *mut u8) {
     }
     if let Some(mut pool) = pool() {
         pool.give_back(list);
+        cool(pool);
     }
     CAME_BACK.notify_all();
 }
@@ -739,7 +788,7 @@ pub(super) fn line() -> String {
         mb(pool.figures.used),
         mb(pool.figures.budget),
         mb(pool.figures.most),
-        pool.kept.pages as usize * PAGE >> 20,
+        pool.warm.pages as usize * PAGE >> 20,
         counts.out,
         counts.back,
         counts.over_budget,

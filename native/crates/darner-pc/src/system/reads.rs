@@ -15,6 +15,7 @@ use windows_sys::Win32::System::Threading::{
     GetCurrentThread, INFINITE, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_ABOVE_NORMAL, THREAD_PRIORITY_BELOW_NORMAL, THREAD_PRIORITY_NORMAL, WaitOnAddress, WakeByAddressAll,
 };
 
+use super::again::{self, Again};
 use super::files::File;
 use super::store::{Key, Store};
 use crate::render::{Landing, landed, landing};
@@ -123,26 +124,47 @@ impl Underway {
 pub(super) const URGENT: usize = 0;
 pub(super) const SOON: usize = 1;
 pub(super) const SOMETIME: usize = 2;
+/// What a thread of the game's sleeps for now, whatever it was before. (AURA's own.)
+const AWAITED: usize = 3;
 
 /// The reads nobody has begun yet, by how urgent they are. Each kind pays for what it takes, the more urgent ones less, and the one that has paid
 /// least is next.
 #[derive(Default)]
 struct Lanes {
-    waiting: [VecDeque<Underway>; 3],
-    paid: [u64; 3],
+    waiting: [VecDeque<Underway>; 4],
+    paid: [u64; 4],
+    turn: u32,
 }
 
 impl Lanes {
-    const PRICE: [u64; 3] = [1, 4, 16];
+    const PRICE: [u64; 4] = [1, 4, 16, 1];
+    /// One turn in so many is the others' while somebody sleeps for a read.
+    const OTHERS: u32 = 8;
+    /// So many in line are looked at for what goes with a read. (The line is locked meanwhile.)
+    const NEAR: usize = 256;
 
     fn add(&mut self, lane: usize, reads: impl Iterator<Item = Underway>) {
         // (One that had nothing to do cannot save up for later.)
-        if self.waiting[lane].is_empty()
+        if lane != AWAITED
+            && self.waiting[lane].is_empty()
             && let Some(least) = (0..3).filter(|&other| !self.waiting[other].is_empty()).map(|other| self.paid[other]).min()
         {
             self.paid[lane] = self.paid[lane].max(least);
         }
         self.waiting[lane].extend(reads);
+    }
+
+    /// Somebody sleeps until all of these are there.
+    fn hurry(&mut self, left: &Arc<Left>) {
+        let [others @ .., awaited] = &mut self.waiting;
+        for lane in others {
+            if lane.iter().any(|one| Arc::ptr_eq(&one.left, left)) {
+                let (its, rest) = std::mem::take(lane).into_iter().partition(|one| Arc::ptr_eq(&one.left, left));
+                *lane = rest;
+                let its: VecDeque<_> = its;
+                awaited.extend(its);
+            }
+        }
     }
 
     #[cfg(test)]
@@ -160,11 +182,14 @@ impl Lanes {
         self.waiting.iter().map(VecDeque::len).sum()
     }
 
-    /// Those that go with `first`, whose turn it is: the next ones in its line for as long as they lie right behind each other in its file.
+    /// Those that go with `first`, whose turn it is: those of the next [`Lanes::NEAR`] in its line that lie right behind each other in its file.
     ///
     /// The engine asks for most things in pieces of 64 KB unpacked, one behind the other. A drive that is behind gives so many answers a second,
     /// and hardly fewer if each has more: a player's gave 4,000 reads of 35 KB and no more, however many stood in line. On a fast one 8 threads got
     /// 412 MB/s piece by piece, and 580 with three in each read.
+    ///
+    /// (Several things are asked for at once, so the pieces of one have others' between them. While those ended it, 30 of 100 reads went together on a
+    /// motorbike, 1219 waited and 1189 came half a second late: the road.)
     fn behind(&mut self, lane: usize, first: &Read) -> Vec<Underway> {
         /// Unpacking is done by one thread for all of them, so they are not too many.
         const TOGETHER: u64 = 256 << 10;
@@ -172,10 +197,15 @@ impl Lanes {
         const GAP: u64 = 4 << 10;
         let mut all = Vec::new();
         let Some((file, from, mut end)) = first.piece() else { return all };
-        while let Some((_, _, its_end)) = self.waiting[lane].front().and_then(|next| next.read.piece()).filter(|&(other, at, its_end)| {
-            std::ptr::eq(file, other) && (end..=end + GAP).contains(&at) && its_end - from <= TOGETHER
-        }) {
-            let Some(next) = self.waiting[lane].pop_front() else { break };
+        let mut place = 0;
+        for _ in 0..Self::NEAR {
+            let Some(next) = self.waiting[lane].get(place) else { break };
+            let fits = |&(other, at, its_end): &(&'static File, u64, u64)| std::ptr::eq(file, other) && (end..=end + GAP).contains(&at) && its_end - from <= TOGETHER;
+            let Some((_, _, its_end)) = next.read.piece().filter(fits) else {
+                place += 1;
+                continue;
+            };
+            let Some(next) = self.waiting[lane].remove(place) else { break };
             self.paid[lane] += next.cost() * Self::PRICE[lane];
             end = its_end;
             all.push(next);
@@ -184,7 +214,10 @@ impl Lanes {
     }
 
     fn take(&mut self) -> Option<(usize, Underway)> {
-        let lane = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane])?;
+        self.turn = self.turn.wrapping_add(1);
+        let other = (0..3).filter(|&lane| !self.waiting[lane].is_empty()).min_by_key(|&lane| self.paid[lane]);
+        let first = !self.waiting[AWAITED].is_empty() && (other.is_none() || !self.turn.is_multiple_of(Self::OTHERS));
+        let lane = if first { AWAITED } else { other? };
         let next = self.waiting[lane].pop_front()?;
         self.paid[lane] += next.cost() * Self::PRICE[lane];
         Some((lane, next))
@@ -231,6 +264,8 @@ struct Counts {
     stored: AtomicU64,
     bytes: AtomicU64,
     kept: AtomicU64,
+    /// That were kept in memory ([`Again`]).
+    again: AtomicU64,
     /// By the helpers.
     helped: AtomicU64,
     /// With the same read of the drive as the one before.
@@ -252,7 +287,7 @@ const LATE: Duration = Duration::from_millis(500);
 /// 6 threads: 39 MiB a second for each of ours, for 200 to 800 elsewhere, up to 2,700 reads waiting and the longest 1 to 3 s all the time; the
 /// road and what stands beside it were missing.)
 fn unpacked_at(helps: bool, lane: usize, waited: Duration) -> THREAD_PRIORITY {
-    if helps && lane != URGENT && waited < LATE { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }
+    if helps && !matches!(lane, URGENT | AWAITED) && waited < LATE { THREAD_PRIORITY_BELOW_NORMAL } else { THREAD_PRIORITY_NORMAL }
 }
 
 /// So many threads unpack at once, if there is a limit (`DARNER_PC_UNPACK_AT_ONCE`, a test): they take a processor each from the game's own.
@@ -302,6 +337,7 @@ struct Reads {
     places: Mutex<Places>,
     numbers: AtomicU64,
     store: Option<Store>,
+    again: Again,
     tables: Option<Tables>,
     counts: Counts,
 }
@@ -383,6 +419,7 @@ impl Reads {
             places: Mutex::default(),
             numbers: AtomicU64::new(1),
             store,
+            again: Again::default(),
             tables,
             counts: Counts::default(),
         }
@@ -390,6 +427,17 @@ impl Reads {
 
     /// Begins with these, when their turn comes.
     fn start(&self, lane: usize, mut reads: Vec<Underway>) {
+        // (The engine calls nearly everything urgent. A texture can be coarser for a moment; the road and what stands on it cannot be missing. Who sleeps
+        // for one still gets it first: [`Lanes::hurry`].)
+        if lane == URGENT && reads.iter().any(|one| matches!(one.landing, Landing::Texture(..))) {
+            let (textures, rest): (Vec<_>, Vec<_>) = reads.into_iter().partition(|one| matches!(one.landing, Landing::Texture(..)));
+            self.start(SOON, textures);
+            if rest.is_empty() {
+                return;
+            }
+            reads = rest;
+        }
+        super::places::asked(reads.iter().map(|underway| &underway.read));
         let first = self.numbers.fetch_add(reads.len() as u64, Relaxed);
         {
             let mut places = lock(&self.places);
@@ -445,6 +493,12 @@ impl Reads {
 
     /// Does reads that lie one behind the other ([`Lanes::behind`]), with one read of the drive.
     fn finish_all(&self, first: Underway, behind: Vec<Underway>, room: &mut Room) {
+        let (there, mut behind): (Vec<_>, Vec<_>) = std::iter::once(first).chain(behind).partition(|one| self.again.has(&one.read));
+        there.into_iter().for_each(|one| self.finish(one, None, room));
+        if behind.len() < 2 {
+            return behind.into_iter().for_each(|one| self.finish(one, None, room));
+        }
+        let first = behind.remove(0);
         let ends = behind.last().and_then(|last| last.read.piece());
         let (Some((file, from, _)), Some((_, _, end))) = (first.read.piece(), ends) else {
             return std::iter::once(first).chain(behind).for_each(|one| self.finish(one, None, room));
@@ -490,6 +544,19 @@ impl Reads {
         }
         // SAFETY: the place is the engine's for this read, or the renderer's, which has as many bytes; nobody else touches it until it has landed.
         let out = unsafe { std::slice::from_raw_parts_mut(read.to as *mut u8, read.bytes as usize) };
+        let mut keep = None;
+        if let Some(key) = again::Key::of(read) {
+            match self.again.get(key) {
+                Ok(had) => {
+                    out[..had.len()].copy_from_slice(&had);
+                    out[had.len()..].fill(0);
+                    self.counts.again.fetch_add(1, Relaxed);
+                    self.counts.bytes.fetch_add(had.len() as u64, Relaxed);
+                    return true;
+                }
+                Err(before) => keep = before.then_some(key),
+            }
+        }
         let (mut why, mut damaged) = (String::new(), true);
         // (Damaged bytes are read once more.)
         for from in [had.map(|had| Source::Memory(had.as_ptr() as usize)).unwrap_or(read.from), read.from] {
@@ -497,6 +564,9 @@ impl Reads {
             room.tidy();
             match done {
                 Ok(n) => {
+                    if let Some(key) = keep {
+                        self.again.put(key, &out[..n]);
+                    }
                     out[n..].fill(0);
                     self.counts.stored.fetch_add(u64::from(read.stored), Relaxed);
                     self.counts.bytes.fetch_add(n as u64, Relaxed);
@@ -629,6 +699,38 @@ impl Reads {
     }
 }
 
+impl super::places::Brings for Reads {
+    fn idle(&self) -> bool {
+        lock(&self.lanes).waiting() == 0
+    }
+
+    fn bring(&self, read: &Read, into_memory: bool, out: &mut Vec<u8>) {
+        thread_local! {
+            static ROOM: std::cell::RefCell<Room> = std::cell::RefCell::default();
+        }
+        /// (A larger one would keep the thread, and its memory, for long.)
+        const LARGE: u32 = 32 << 20;
+        if read.stored.max(read.bytes) > LARGE || self.again.has(read) {
+            return;
+        }
+        let key = again::Key::of(read).filter(|_| into_memory);
+        // (What goes wrong here goes wrong again when the engine asks, and is said then.)
+        if key.is_none() && !matches!(read.packing, Packing::Blocks(_)) {
+            let _ = self.have(read, part(out, read.stored as usize));
+            return;
+        }
+        let out = part(out, read.bytes as usize);
+        let done = ROOM.with_borrow_mut(|room| {
+            let done = self.unpacked(read, out, room);
+            room.tidy();
+            done
+        });
+        if let (Ok(n), Some(key)) = (done, key) {
+            self.again.put(key, &out[..n]);
+        }
+    }
+}
+
 /// A read went wrong.
 fn said(read: &Read, why: &str) {
     static SAID: AtomicU64 = AtomicU64::new(0);
@@ -666,6 +768,13 @@ pub(super) fn start(lane: usize, all: Vec<Underway>) {
     reads().start(lane, all);
 }
 
+/// A thread of the game's is about to sleep until all of these are there: they go first.
+pub(super) fn hurry(left: &Arc<Left>) {
+    if !left.none() {
+        lock(&reads().lanes).hurry(left);
+    }
+}
+
 /// Does these, comes back when all of them are done, and says whether all of them worked.
 pub(super) fn now(all: Vec<Read>) -> bool {
     thread_local! {
@@ -678,8 +787,9 @@ pub(super) fn now(all: Vec<Read>) -> bool {
     let mut all: Vec<Underway> = all.into_iter().map(|read| Underway::new(read, left.clone())).collect();
     let mine = if all.len() <= ALONE { all.split_off(0) } else { Vec::new() };
     if !all.is_empty() {
-        start(URGENT, all);
+        start(AWAITED, all);
     }
+    super::places::asked(mine.iter().map(|underway| &underway.read));
     for read in mine {
         ROOM.with_borrow_mut(|room| reads().finish(read, None, room));
     }
@@ -705,11 +815,14 @@ pub(super) fn line() -> String {
     let (counts, mb) = (&reads.counts, |bytes: u64| bytes as f64 / (1 << 20) as f64);
     let waiting = lock(&reads.lanes).waiting();
     format!(
-        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {} by helpers; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed, {} together with the one before, {} late; {}",
+        "files: {} reads, {:.1} MiB to {:.1} MiB, {} textures as they were kept, {} from memory ({}), {}; {} by helpers; {} ms reading, {} ms unpacking, {} ms the longest wait, {waiting} waiting, {} tried again, {} failed, {} together with the one before, {} late; {}",
         take(&counts.reads),
         mb(take(&counts.stored)),
         mb(take(&counts.bytes)),
         take(&counts.kept),
+        take(&counts.again),
+        reads.again.line(),
+        super::places::line(),
         take(&counts.helped),
         take(&counts.reading) / 1000,
         take(&counts.unpacking) / 1000,
@@ -756,6 +869,17 @@ pub(super) fn install(threads: usize, store: Option<Store>) -> Result<(), String
                 reads().store.as_ref().map(Store::work)
             })
             .map_err(|e| format!("the thread that keeps textures: {e}"))?;
+        std::thread::Builder::new()
+            .name("pc-ahead".into())
+            .spawn(|| {
+                super::cores::anywhere();
+                stand(THREAD_PRIORITY_BELOW_NORMAL);
+                let reads = reads();
+                if let Some(store) = &reads.store {
+                    super::places::work(store.folder(), super::base, reads)
+                }
+            })
+            .map_err(|e| format!("the thread that reads ahead: {e}"))?;
     }
     Ok(())
 }

@@ -1,6 +1,6 @@
 # AURA Nativo: abre o jogo pelo programa nativo (engine\aura.exe). Tudo o que ele grava fica nesta pasta.
 # AURA Native: starts the game through the native program (engine\aura.exe). All it writes stays in this folder.
-param([switch]$Intro, [switch]$SeriesS, [switch]$Leve)
+param([switch]$Intro, [switch]$SeriesS, [switch]$Leve, [switch]$Prepare)
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $PSScriptRoot
 $engine = Join-Path $here 'engine'
@@ -39,7 +39,7 @@ $env:DARNER_FSR_PATH = Join-Path $engine 'fsr'
 if (-not $Intro) { $env:DARNER_SKIP_INTRO = '1' }
 
 # Pipelines antes de jogar: metade das threads, no maximo 8, para o PC seguir utilizavel.
-$opt = @{ stream_budget = 'default'; pipeline_workers = 'auto' }
+$opt = @{ stream_budget = 'default'; pipeline_workers = 'auto'; frame_rate = 'default' }
 $ini = Join-Path $here 'options.ini'
 if (Test-Path -LiteralPath $ini -PathType Leaf) {
     foreach ($line in Get-Content -LiteralPath $ini) {
@@ -51,13 +51,19 @@ $workers = 0
 if (-not [int]::TryParse($opt['pipeline_workers'], [ref]$workers) -or $workers -lt 1) { $workers = [Math]::Max(2, [Math]::Min(8, [int]([Environment]::ProcessorCount / 2))) }
 $env:DARNER_PRELOAD_JOBS = "$workers"
 if ($opt['stream_budget'] -ne 'default') { $env:DARNER_STREAM_BUDGET_MB = $opt['stream_budget'] }
+# O limite de FPS do launcher vale enquanto nenhum foi escolhido no F10.
+$ini = Join-Path $env:DARNER_DATA_DIR '7952987A\settings.ini'
+$f10 = (Test-Path -LiteralPath $ini -PathType Leaf) -and (Select-String -LiteralPath $ini -Pattern '^\s*frame_rate\s*=\s*\w' -Quiet)
+if (-not $f10 -and $opt['frame_rate'] -match '^\d+$') { $env:DARNER_FRAME_RATE = $opt['frame_rate'] }
 
 $logs = Join-Path $here 'logs'
 foreach ($dir in $env:DARNER_DATA_DIR, $env:DARNER_CACHE_DIR, $logs) { [void][IO.Directory]::CreateDirectory($dir) }
 $log = Join-Path $logs 'play.log'
+# So prepara shaders e pipelines, sem janela e sem abrir o jogo / only makes shaders and pipelines, no window, no game.
+if ($Prepare) { $env:AURA_PREPARE = '1'; $log = Join-Path $logs 'preparing.log' }
 $old = Join-Path $logs 'old'
 [void][IO.Directory]::CreateDirectory($old)
-if ((Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length) {
+if (-not $Prepare -and (Test-Path -LiteralPath $log) -and (Get-Item -LiteralPath $log).Length) {
     Copy-Item -LiteralPath $log -Destination (Join-Path $old ("play-{0:yyyyMMdd-HHmmss}.log" -f (Get-Item -LiteralPath $log).LastWriteTime)) -Force
 }
 $run = @('run', "`"$title`"")

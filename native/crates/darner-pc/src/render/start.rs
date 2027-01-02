@@ -135,6 +135,9 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     let near = rest_near(crate::engine::threads::one_queue(), card::radeon().is_some(), std::env::var("DARNER_PC_RENDER_NEAR").ok().as_deref());
     tracing::info!("PC renderer: targets and depth rest in {}", if near { "the graphics queue's own layout" } else { "COMMON" });
     let textures = Arc::new(Textures::new(&device)?.on_one_queue(near));
+    if let Some(folder) = &folder {
+        textures.remembers(folder);
+    }
     let tables = Arc::new(space.near(TABLES)?);
     let files = Files::new(&device)?;
     let views = Views::new(&device, space.clone(), textures.clone(), tables, files.clone())?;
@@ -185,7 +188,7 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     if !handles::answer(files, Writer::new(views, r.engine.views)) {
         return Err("PC renderer: it is there already".into());
     }
-    if let Some(folder) = folder {
+    if let Some(folder) = folder.clone() {
         let (known, r) = (known(places), r.clone());
         // (Behind what draws wait for, on the threads that make those.)
         thread("pc-met".into(), Box::new(move || {
@@ -239,10 +242,11 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
         // SAFETY: the engine's own time of its last frame, eight bytes at an address of eight's multiple, there as long as the program is. It is only
         // ever stored to and compared.
         let beats = build.and_then(|build| darner_loader::watchdog_heartbeat(base, &build)).map(|at| unsafe { &*(at as *const AtomicU64) });
+        let folder = folder.clone();
         let turns = move || {
             let mut since = None;
             building::turns(&mut || {
-                since = beats.and_then(|beats| alive(beats, r.programs.waiting(), since));
+                since = beats.and_then(|beats| alive(beats, r.programs.waiting().max(u64::from(driver::opens(folder.as_deref()))), since));
                 r.programs.waits()
             })
         };
@@ -250,13 +254,14 @@ pub unsafe fn install(base: usize, places: &Places) -> Result<(), String> {
     }
     {
         let (r, own, lists) = (r.clone(), prepare::own_list(places), known(places));
+        let folder = folder.clone();
         let ahead = move || {
             r.programs.ahead(&before);
             let began = Instant::now();
             let usual = r.programs.usual(&lists, &before);
             let took = began.elapsed().as_secs_f64() * 1000.0;
             tracing::info!("PC renderer: made ahead: of {} pipelines this PC drew with, and {usual} more that runs usually draw with ({took:.0} ms)", before.len());
-            match driver::wake(&device) {
+            match driver::wake(&device, folder.as_deref()) {
                 Ok(took) => tracing::info!("PC renderer: the driver's compiler is awake after {:.0} ms", took.as_secs_f64() * 1000.0),
                 Err(why) => tracing::warn!(why, "PC renderer: the driver's compiler was not woken"),
             }

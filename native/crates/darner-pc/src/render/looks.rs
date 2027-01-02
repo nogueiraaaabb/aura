@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use darner_loader::Thread;
 use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
 
-use super::{frames, slow};
+use super::{driver, frames, slow};
 
 /// Between two looks at the same frame.
 const EVERY: Duration = Duration::from_millis(8);
@@ -25,9 +25,66 @@ const FRAMES: u32 = 6;
 /// Stacks that get a number; what comes after that has 0.
 const STACKS: usize = 40_000;
 
+/// A picture this late may wait for what the driver compiles: its threads get more room ([`driver::help`]).
+const LATE: Duration = Duration::from_millis(100);
+/// This much later still the game stands still.
+const STILL: Duration = Duration::from_millis(150);
+/// So many of those are looked at in a run.
+const STILLS: u32 = 12;
+
+/// Sees to a game that stands still: the driver's own threads are helped, and it is written down once where every thread is, who waits for whom. No thread is
+/// ever stopped in a game that runs.
+fn stands_still() {
+    let mut left = STILLS;
+    loop {
+        if !frames::world_drawn() {
+            std::thread::sleep(Duration::from_millis(300));
+            continue;
+        }
+        let shown = frames::so_far();
+        if frames::next(shown, LATE).is_some() {
+            continue;
+        }
+        driver::help(Some(false));
+        if frames::next(shown, STILL).is_none() {
+            driver::help(Some(true));
+            if left > 0 {
+                left -= 1;
+                who_is_where(shown + 1);
+            }
+            // (Until there is a picture again.)
+            while frames::next(shown, Duration::from_secs(1)).is_none() {}
+        }
+        driver::help(None);
+    }
+}
+
+fn who_is_where(frame: u64) {
+    let mut all: Vec<(Vec<u64>, Vec<String>)> = Vec::new();
+    let mut callers = Vec::new();
+    for t in Thread::others() {
+        t.callers(&mut callers);
+        let who = format!("{} {}", t.id(), t.name());
+        match all.iter_mut().find(|(stack, _)| *stack == callers) {
+            Some((_, those)) => those.push(who),
+            None => all.push((callers.clone(), vec![who])),
+        }
+    }
+    tracing::info!("stands still: frame {frame} is {} ms late; {} places", (LATE + STILL).as_millis(), all.len());
+    for (stack, those) in all {
+        let places: Vec<_> = stack.iter().map(|&pc| darner_loader::locate(pc as usize)).collect();
+        tracing::info!("stands still: {}: {}", those.join(", "), places.join(" < "));
+    }
+}
+
 /// Starts it, if it is asked for.
 pub(super) fn start() -> std::io::Result<()> {
+    std::thread::Builder::new().name("pc-still".into()).spawn(stands_still)?;
     if !std::env::var("DARNER_PC_RENDER_LOOKS").is_ok_and(|v| v.trim() == "1") {
+        return Ok(());
+    }
+    if !Thread::safely() {
+        tracing::warn!("long frames: no thread is looked at: this Windows cannot do that without danger to the game");
         return Ok(());
     }
     let work = || {

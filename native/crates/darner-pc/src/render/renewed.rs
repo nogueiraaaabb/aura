@@ -67,6 +67,14 @@ static RENEWED: [(u64, &[&[u8]]); 10] = [
 /// The resolve for cards without rays, where the steady rules are off.
 static CREASES: (u64, &[&[u8]]) =
     (RESOLVE, &[include_bytes!("../../shaders/programs/34fb51b8a0312e82.creases.tabled.dxil"), include_bytes!("../../shaders/programs/34fb51b8a0312e82.creases.dxil")]);
+
+/// Pixel programs, AURA's: the final picture (the shade's tone by day, the light outside seen from indoors, dim car parks; source beside it), and broken
+/// glass, which mirrors no more of the open sky than the light of its place allows (`a232d58698d8eb52.pixel.py` edits the game's own).
+/// (shortcut: a pack that binds otherwise, as those for cards that are not NVIDIA's may, keeps its own; add a form made for it when one is at hand.)
+static PIXELS: [(u64, &[u8]); 2] = [
+    (0x7c64_9c42_2f62_08e4, include_bytes!("../../shaders/programs/7c649c422f6208e4.pixel.dxil")),
+    (0xa232_d586_98d8_eb52, include_bytes!("../../shaders/programs/a232d58698d8eb52.pixel.dxil")),
+];
 /// The renderer's card traces no rays out of ordinary programs. (shortcut: with rays off by choice on a card that does the pack's resolve runs; when
 /// that choice is known before the first program is asked for, it could count too.)
 static NO_RAYS: AtomicBool = AtomicBool::new(false);
@@ -173,6 +181,10 @@ fn with(hash: u64, stage: Stage, code: &[u8], steady: bool) -> Option<&'static [
 
 /// `apart`: whether [`ROUNDS_ON_RADV`] and [`SUN_ON_NVIDIA`] run.
 fn on(apart: [bool; 2], hash: u64, stage: Stage, code: &[u8]) -> Option<&'static [u8]> {
+    if stage == Stage::Pixel {
+        let new = PIXELS.iter().find(|r| r.0 == hash)?.1;
+        return (declared(new)? == declared(code)?).then_some(new);
+    }
     if stage != Stage::Compute {
         return None;
     }
@@ -332,6 +344,23 @@ mod tests {
     fn the_resolve_with_creases_has_its_place_in_the_real_pack() {
         let pack = super::super::pack::Pack::open(&super::super::pack::tests::real()).unwrap();
         assert!(creases(Stage::Compute, &pack.program(RESOLVE, Stage::Compute).unwrap().code).is_some());
+    }
+
+    #[test]
+    fn the_pixel_programs_are_ours_where_the_pack_binds_the_same() {
+        for (hash, new) in PIXELS {
+            assert_eq!(of(hash, Stage::Pixel, new).unwrap().as_ptr(), new.as_ptr(), "{hash:016x}");
+            assert!(of(hash, Stage::Compute, new).is_none() && of(hash, Stage::Pixel, RENEWED[0].1[0]).is_none(), "{hash:016x}");
+        }
+    }
+
+    #[test]
+    #[ignore = "needs the pack of the game's programs"]
+    fn the_pixel_programs_have_their_place_in_the_real_pack() {
+        let pack = super::super::pack::Pack::open(&super::super::pack::tests::real()).unwrap();
+        for (hash, new) in PIXELS {
+            assert_eq!(pack.program(hash, Stage::Pixel).unwrap().code[..], *new, "{hash:016x}");
+        }
     }
 
     /// The pack of this PC has every one of them in a form there is a newer one for.

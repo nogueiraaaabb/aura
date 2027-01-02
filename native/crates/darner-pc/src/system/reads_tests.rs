@@ -39,6 +39,22 @@ fn every_kind_gets_its_share() {
     assert!(first.iter().filter(|&&lane| lane == URGENT).count() >= 10 && first.contains(&SOMETIME) || first.iter().all(|&lane| lane == URGENT), "{first:?}");
 }
 
+/// What somebody sleeps for goes before all else, but for one turn in so many.
+#[test]
+fn what_somebody_sleeps_for_goes_first() {
+    let (mut lanes, mut there) = (Lanes::default(), [0; 64]);
+    let [his, others] = [(); 2].map(|()| Arc::new(Left::default()));
+    let read = read_from(Source::Memory(1), 64, Packing::None, &mut there);
+    for lane in [URGENT, SOMETIME] {
+        lanes.add(lane, (0..40).map(|n| Underway::new(read, if n % 4 == 3 { his.clone() } else { others.clone() })));
+    }
+    lanes.hurry(&his);
+    assert_eq!((lanes.waiting(), lanes.waiting[AWAITED].len()), (80, 20));
+    let first: Vec<_> = (0..23).map(|_| lanes.take().unwrap()).collect();
+    assert_eq!(first.iter().filter(|(lane, one)| *lane == AWAITED && Arc::ptr_eq(&one.left, &his)).count(), 20);
+    assert!(std::iter::from_fn(|| lanes.take()).all(|(lane, one)| lane != AWAITED && Arc::ptr_eq(&one.left, &others)));
+}
+
 /// The helpers come when many reads wait, for what plays next as well, and are told how urgent it is.
 #[test]
 fn helpers_come_when_many_wait() {
@@ -135,14 +151,20 @@ fn what_lies_behind_a_read_goes_with_it() {
     let (stream, plain) = (Packing::Stream, Packing::None);
     // (Up to fifteen bytes between two of them belong to nobody.)
     assert_eq!(with(&[(a, 100, 1000, stream), (a, 1100, 500, plain), (a, 1608, 10, stream), (a, 1618, 9, stream)]), 3);
-    // One that lies elsewhere, before it, in it or in another file ends that, though one behind it would fit again.
+    // One that lies elsewhere, before it, in it or in another file stays in line, and the one behind it goes along.
     for (file, at) in [(a, 9000), (a, 0), (a, 1099), (b, 1100)] {
-        assert_eq!(with(&[(a, 100, 1000, stream), (file, at, 100, stream), (a, 1100, 100, stream)]), 0);
+        assert_eq!(with(&[(a, 100, 1000, stream), (file, at, 100, stream), (a, 1100, 100, stream)]), 1);
     }
+    // But not one that is far behind in the line.
+    let far = |between: usize| {
+        let others = (0..between).map(|_| (b, 0, 10, stream));
+        std::iter::once((a, 0, 100, stream)).chain(others).chain([(a, 100, 100, stream)]).collect::<Vec<_>>()
+    };
+    assert_eq!([Lanes::NEAR - 1, Lanes::NEAR].map(|between| with(&far(between))), [1, 0]);
     // Large ones are read by themselves, and a texture the console's way always is.
     assert_eq!(with(&(0..20).map(|i| (a, i * 40_000, 40_000, stream)).collect::<Vec<_>>()), 5);
     assert_eq!(with(&[(a, 0, 300_000, stream), (a, 300_000, 100, stream)]), 0);
-    assert_eq!(with(&[(a, 0, 100, stream), (a, 100, 100, Packing::Blocks(1)), (a, 200, 100, stream)]), 0);
+    assert_eq!(with(&[(a, 0, 100, stream), (a, 100, 100, Packing::Blocks(1)), (a, 200, 100, stream)]), 1);
     assert_eq!(with(&[(a, 0, 100, Packing::Blocks(1)), (a, 100, 100, stream)]), 0);
     // Where the engine's memory is read there is no drive to spare.
     let read = read_from(Source::Memory(1), 64, plain, &mut there);

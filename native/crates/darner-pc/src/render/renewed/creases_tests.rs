@@ -20,7 +20,8 @@ fn a_corner_takes_light_and_who_stands_before_a_wall_does_not() {
         let now = |x: u32, _| Now { away: shape(there, x), light: 0.8, steady: 15, ..NOW };
         let s = Scene::of(SIZE, now, |x, _| Before { away: shape(there, x), light: was, frames: 7, ..BEFORE });
         let said = s.run(&gpu, CREASES, 1).0;
-        [s.says(&said, [31, 16]).0, s.says(&said, [4, 16]).0]
+        // (Each point has looks of its own: the mean of a column.)
+        [31, 4].map(|x| (8..24).map(|y| s.says(&said, [x, y]).0).sum::<f32>() / 16.0)
     };
     let flat = run(0, 0.8);
     assert!(flat.iter().all(|v| (v - 0.8).abs() < 0.001), "{flat:?}");
@@ -31,10 +32,27 @@ fn a_corner_takes_light_and_who_stands_before_a_wall_does_not() {
     let settled = (0..40).fold(0.8, |was, _| run(2, was)[0]);
     let far = run(2, 0.8)[1];
     println!("beside {settled}, far {far}");
-    assert!(settled < 0.785 && settled >= 0.19 && (far - 0.8).abs() < 0.02, "{settled} {far}");
+    assert!(settled < 0.792 && settled >= 0.19 && (far - 0.8).abs() < 0.02, "{settled} {far}");
     // Where the frames before had it already, it stays.
     let again = run(2, settled)[0];
     assert!((again - settled).abs() < 0.02, "{again} {settled}");
+}
+
+/// The ground beside what stands on it is darker, the ground farther off is not; one look or another, frame after frame, makes no grain.
+#[test]
+fn what_stands_on_the_ground_takes_light_from_it() {
+    let Some(gpu) = Gpu::get() else { return };
+    let run = |stands: bool| {
+        let away = move |x: u32| if stands && x >= 32 { 1.2 } else { 2.0 };
+        let mut s = Scene::of(SIZE, |x, _| Now { away: away(x), light: 0.8, steady: 15, ..NOW }, |x, _| Before { away: away(x), light: 0.8, frames: 7, ..BEFORE });
+        s.from_above = true;
+        let said = s.run(&gpu, CREASES, 1).0;
+        [30, 26, 2].map(|x| s.says(&said, [x, 16]).0)
+    };
+    let (bare, stands) = (run(false), run(true));
+    println!("ground {bare:?}, beside what stands on it {stands:?}");
+    assert!(bare.iter().all(|v| (v - 0.8).abs() < 0.001), "{bare:?}");
+    assert!(stands[0] < 0.75 && stands[0] > 0.1 && (stands[2] - 0.8).abs() < 0.02, "{stands:?}");
 }
 
 /// A light that is another now is there at once, also where the frames before had the old one; what differs from point to point by chance does not come through.

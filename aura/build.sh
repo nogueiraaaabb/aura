@@ -5,7 +5,7 @@ set -e
 R="$(cd "$(dirname "$0")/../.." && pwd)"; M="$(cygpath -m "$R")"; W="$(cygpath -w "$(cd "$(dirname "$0")/.." && pwd)")"; export CARGO_BUILD_JOBS=${JOBS:-10} CARGO_TARGET_DIR=$M/target-native
 export RUSTFLAGS="--remap-path-prefix=$W=. --remap-path-prefix=$(cygpath -w "$R")=. --remap-path-prefix=$(cygpath -w ~/.cargo)=cargo --remap-path-prefix=$(cygpath -w ~/.rustup)=rustup"
 export CFLAGS="/d1trimfile:$W\\" CXXFLAGS="/d1trimfile:$W\\"
-export DARNER_BUILD_ID=v2.0.1
+export DARNER_BUILD_ID=v2.0.2
 cd "$W/native"; date; cargo build --release --locked -p darner-native --target x86_64-pc-windows-msvc
 export DARNER_NATIVE_DIR=$M/target-native/x86_64-pc-windows-msvc/release CARGO_TARGET_DIR=$M/target
 export DARNER_D3D12_DIR=$M/d3d12

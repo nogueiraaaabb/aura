@@ -47,6 +47,9 @@ pub(crate) enum Role {
     MirrorSky,
 }
 
+#[path = "studio.rs"]
+mod studio;
+
 /// By the sums of their programs ([`crate::render::created::hash`]).
 pub(super) const ROLES: [(u64, Role); 15] = [
     (0x2fc5_d11e_ce80_c884, Role::Resolves),
@@ -94,7 +97,15 @@ const CAMERA_OF_PROBES: [Place; 1] = [(1, 16)];
 const RAYS: Place = (1, 11);
 /// What the first root constant of that program says its rays are from; from 2 on it is water, which keeps its sky.
 const OPAQUE: u32 = 0;
+/// The layer of glass its rays began at, in the table every program can read (as in `rr/glass.rs`).
+const PANES: Place = (0, 117);
+/// How smooth the solid surfaces of the picture are, and how they face.
+const FACING: Place = (0, 115);
 const SEEN_THROUGH: u32 = 1;
+/// The share of the light along its rays that glass mirrors without rays. With none a door looks as if it had no glass.
+const GLASS: f32 = 0.8;
+/// The same for mirrors.
+const MIRRORS: f32 = 0.9;
 /// The bytes of one place's light, and by how much more than the light around it is lit: with less a phone's screen is dark.
 const MEASURED: u64 = 56;
 const MEASURED_TIMES: f32 = 3.0;
@@ -150,11 +161,21 @@ pub(super) struct Wanted {
     pub(super) probes: bool,
 }
 
+/// Whether glass mirrors the light around without rays.
+pub(crate) fn glass_mirrors() -> bool {
+    Wanted::now().mirrors(SEEN_THROUGH) > 0.0
+}
+
 impl Wanted {
     pub(super) fn now() -> Wanted {
         let of = |v: &AtomicU32| f32::from_bits(v.load(Relaxed));
         let c = &CHOICES;
         Wanted { share: of(&c.share), neutral: of(&c.neutral), reflections: of(&c.reflections), air: of(&c.air), mirror: of(&c.mirror), probes: of(&c.probes) > 0.0 }
+    }
+
+    /// The share of the estimate in what a surface of `kind` mirrors, as the first root constant of [`Role::Misses`] has it.
+    fn mirrors(&self, kind: u32) -> f32 {
+        if kind == SEEN_THROUGH && self.share > 0.0 && self.probes { self.reflections.max(GLASS) } else { self.reflections }
     }
 
     /// Whether anything of ours follows the engine's program.
@@ -164,7 +185,7 @@ impl Wanted {
             Role::Probes => self.share > 0.0 && self.probes,
             Role::Keeps => self.share > 0.0 || self.reflections > 0.0,
             Role::Air => self.share > 0.0 && self.air > 0.0,
-            Role::Misses => self.reflections > 0.0,
+            Role::Misses => self.mirrors(SEEN_THROUGH) > 0.0,
             Role::MirrorColours | Role::MirrorSky => self.share > 0.0 && self.mirror > 0.0,
         }
     }
@@ -188,8 +209,12 @@ enum Part {
     View,
     Remember,
     Surround,
+    StudioMeasure,
+    StudioShine,
+    Glass,
+    Mirrors,
 }
-const CODE: [&[u8]; 15] = [
+const CODE: [&[u8]; 19] = [
     include_bytes!("../../shaders/estimate_keep.dxil"),
     include_bytes!("../../shaders/estimate_mean.dxil"),
     include_bytes!("../../shaders/estimate_place.dxil"),
@@ -205,6 +230,10 @@ const CODE: [&[u8]; 15] = [
     include_bytes!("../../shaders/estimate_view.dxil"),
     include_bytes!("../../shaders/estimate_remember.dxil"),
     include_bytes!("../../shaders/estimate_surround.dxil"),
+    include_bytes!("../../shaders/estimate_studio_measure.dxil"),
+    include_bytes!("../../shaders/estimate_studio_shine.dxil"),
+    include_bytes!("../../shaders/estimate_reflect_glass.dxil"),
+    include_bytes!("../../shaders/estimate_reflect_mirror.dxil"),
 ];
 const CORNER: &[u8] = include_bytes!("../../shaders/estimate_corner.dxil");
 const ANSWER: &[u8] = include_bytes!("../../shaders/estimate_answer.dxil");
@@ -212,8 +241,9 @@ const MIRROR: &[u8] = include_bytes!("../../shaders/estimate_mirror.dxil");
 
 /// The bytes of what is kept from frame to frame, as `shaders/estimate.hlsl` has it: the cells and the points.
 const CELLS: u64 = 64 * 36;
-/// (Behind the cells: the camera, where it was, and the light from 32x32 directions and how far off it is, now and in the frame before.)
-const CELL_BYTES: u64 = (79 * CELLS + 2 + 5 + 4 * 32 * 32) * 16;
+/// (Behind the cells: the camera, where it was, and the light from 32x32 directions and how far off it is, now and in the frame before;
+/// then what [`studio`] keeps.)
+const CELL_BYTES: u64 = (79 * CELLS + 2 + 5 + 4 * 32 * 32 + 2) * 16;
 const POINT_BYTES: u64 = (160 * 90 * 16 + 2) * 16;
 
 /// The words of the shader's `Set`.
@@ -299,11 +329,12 @@ pub(super) struct Estimate {
     answered: AtomicU64,
     /// The roles somebody followed already (for the log).
     said: AtomicU32,
+    studio: studio::Studio,
 }
 
 impl Default for Estimate {
     fn default() -> Estimate {
-        Estimate { without_rays: AtomicBool::new(!crate::render::light::rays()), passes: OnceLock::new(), colours: Mutex::default(), depth: Mutex::default(), answered: AtomicU64::new(u64::MAX), said: AtomicU32::new(0) }
+        Estimate { without_rays: AtomicBool::new(!crate::render::light::rays()), passes: OnceLock::new(), colours: Mutex::default(), depth: Mutex::default(), answered: AtomicU64::new(u64::MAX), said: AtomicU32::new(0), studio: studio::Studio::default() }
     }
 }
 
@@ -534,7 +565,7 @@ impl Recorder {
     /// nothing for it.)
     pub(super) fn misses_nothing(&self, pipe: Pipe) -> bool {
         match ctx!(self, pipe.values().1, u32) {
-            OPAQUE | SEEN_THROUGH => !Wanted::now().follows(Role::Misses),
+            kind @ (OPAQUE | SEEN_THROUGH) => Wanted::now().mirrors(kind) <= 0.0,
             _ => false,
         }
     }
@@ -548,11 +579,57 @@ impl Recorder {
         unsafe {
             let Some(roots) = pipe.roots(self.ctx) else { return };
             let image = self.seen(1, &roots, written(Role::Misses));
-            match image.filter(|i| pc_format(i.tex.title.format) == 26 && !i.tex.title.volume()) {
+            let image = image.filter(|i| pc_format(i.tex.title.format) == 26 && !i.tex.title.volume());
+            if let Some(image) = &image
+                && ctx!(self, pipe.values().1, u32) == OPAQUE
+                && self.reflect_mirrors(list, pipe, &roots, image)
+            {
+                return;
+            }
+            match image {
                 Some(image) => self.run_passes(list, &image, image.slot, None, Given::new([0.0; 2], [0; 2]), &[(Part::Nothing, image.size().map(|s| s.div_ceil(8)), 1)]),
                 None => self.r.why("reflections without rays: no picture to clear"),
             }
         }
+    }
+
+    /// Of what is solid only mirrors show the light around: whether that was done.
+    ///
+    /// # Safety
+    /// As [`Self::follow`].
+    unsafe fn reflect_mirrors(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, roots: &Roots, image: &Seen) -> bool {
+        let wanted = Wanted::now();
+        if wanted.share <= 0.0 || !wanted.probes {
+            return false;
+        }
+        let size = image.size();
+        // SAFETY: the caller's.
+        unsafe {
+            let Some(depth) = self.depth_of_scene(size) else { return false };
+            let whole = depth.size();
+            let facing = self.seen(1, roots, FACING).filter(|s| s.size() == whole && pc_format(s.tex.title.format) == 28);
+            let shape = facing.as_ref().and_then(|s| match resources::what(s.object) {
+                Some(What::Texture { desc, .. }) => Some(desc),
+                _ => None,
+            });
+            let (Some(mut facing), Some(shape), Some(camera)) = (facing, shape, self.camera(pipe, &CAMERA_OF_MISSES)) else {
+                self.r.why("light estimate: nothing says how smooth surfaces are where their rays miss");
+                return false;
+            };
+            facing.slot = self.ring_slots(1);
+            self.r.views.own(facing.slot, facing.object, &shape, facing.words.as_ref(), false);
+            for tex in [&depth.tex, &facing.tex] {
+                self.tracker.visit(tex, Range::whole(tex));
+            }
+            self.tracker.memory();
+            self.tracker.emit(list);
+            let given = Given { camera: Some(camera), ..Given::new([MIRRORS, 0.0], whole) };
+            self.run_passes(list, image, depth.slot, Some(&facing), given, &[(Part::Mirrors, size.map(|s| s.div_ceil(8)), 1)]);
+            for tex in [&depth.tex, &facing.tex] {
+                self.tracker.after_visit(tex, Range::whole(tex));
+            }
+        }
+        true
     }
 
     /// Passes of ours over `image`, with `depth` and `rays` (slots). The list's state for dispatches is ours then.
@@ -615,8 +692,11 @@ impl Recorder {
     /// The dispatch was recorded just now, with [`Recorder::arguments`]; the context's thread.
     pub(super) unsafe fn follow(&mut self, list: &ID3D12GraphicsCommandList7, pipe: Pipe, plan: &Plan, role: Role) {
         const GATHERED: [(Part, [u32; 2], u32); 3] = [(Part::Place, [8, 9], 1), (Part::Gather, [5, 90], 1), (Part::GatherMore, [450, 1], 1)];
+        self.r.estimate.studio.note(role);
         let wanted = Wanted::now();
-        if !wanted.follows(role) || role == Role::Misses && ctx!(self, pipe.values().1, u32) > SEEN_THROUGH {
+        let kind = ctx!(self, pipe.values().1, u32);
+        let reflections = wanted.mirrors(kind);
+        if !wanted.follows(role) || role == Role::Misses && (kind > SEEN_THROUGH || reflections <= 0.0) {
             return;
         }
         // SAFETY: the caller's.
@@ -687,8 +767,29 @@ impl Recorder {
                         self.tracker.visit(&d.tex, Range::whole(&d.tex));
                         self.tracker.memory();
                         self.tracker.emit(list);
-                        self.run_passes(list, &image, d.slot, rays.as_ref(), Given { camera, ..Given::new([wanted.reflections, 0.0], whole) }, &parts);
+                        self.run_passes(list, &image, d.slot, rays.as_ref(), Given { camera, ..Given::new([reflections, 0.0], whole) }, &parts);
                         self.tracker.after_visit(&d.tex, Range::whole(&d.tex));
+                        self.say_once(role, size, wanted.share);
+                        return;
+                    }
+                    if wanted.probes && kind == SEEN_THROUGH {
+                        let panes = self.seen(1, &roots, PANES).filter(|s| (0..2).all(|i| s.size()[i].abs_diff(2 * size[i]) <= 1) && s.tex.view_format(17, false, 0) == Some(17));
+                        let shape = panes.as_ref().and_then(|s| match resources::what(s.object) {
+                            Some(What::Texture { desc, .. }) => Some(desc),
+                            _ => None,
+                        });
+                        let (Some(panes), Some(shape)) = (panes, shape) else {
+                            self.r.why("light estimate: no layer of glass where its rays miss");
+                            return self.run_passes(list, &image, image.slot, None, Given::new([0.0; 2], [0; 2]), &[(Part::Nothing, groups, 1)]);
+                        };
+                        let camera = self.camera(pipe, &CAMERA_OF_MISSES);
+                        let slot = self.ring_slots(1);
+                        self.r.views.own(slot, panes.object, &shape, panes.words.as_ref(), false);
+                        self.tracker.visit(&panes.tex, Range::whole(&panes.tex));
+                        self.tracker.memory();
+                        self.tracker.emit(list);
+                        self.run_passes(list, &image, slot, rays.as_ref(), Given { camera, ..Given::new([reflections, 0.0], panes.size()) }, &[(Part::Glass, groups, 1)]);
+                        self.tracker.after_visit(&panes.tex, Range::whole(&panes.tex));
                         self.say_once(role, size, wanted.share);
                         return;
                     }
@@ -698,9 +799,9 @@ impl Recorder {
                     };
                     match depth {
                         Some(depth) => {
-                            self.run_passes(list, &image, depth.slot, rays.as_ref(), Given::new([wanted.reflections, 0.0], depth.size()), &parts);
+                            self.run_passes(list, &image, depth.slot, rays.as_ref(), Given::new([reflections, 0.0], depth.size()), &parts);
                         }
-                        None => self.run_passes(list, &image, image.slot, None, Given::new([wanted.reflections, 0.0], size), &[(Part::Bound, groups, 1)]),
+                        None => self.run_passes(list, &image, image.slot, None, Given::new([reflections, 0.0], size), &[(Part::Bound, groups, 1)]),
                     }
                 }
             }

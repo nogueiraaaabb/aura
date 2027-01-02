@@ -1317,6 +1317,21 @@ pub(crate) fn turned_off() -> bool {
     variable.map_or_else(|| file().is_some_and(|(b, _)| !b.enabled), |on| !on)
 }
 
+/// The keys as AURA's launcher writes them where the player changed none.
+const LAUNCHERS_BINDINGS_INI: &str = include_str!("../launcher-bindings.ini");
+
+/// Whether the player has keys of their own in `bindings.ini`, which only AURA's controls read: the launcher's page and the menu of earlier versions
+/// write them there, and with TrueKeys at the keyboard they did nothing.
+pub fn own_keys() -> bool {
+    let (path, exists) = configured_path();
+    exists.then(|| text_of(&path).ok()).flatten().is_some_and(|text| changed(&text))
+}
+
+fn changed(text: &str) -> bool {
+    let theirs = decode_bindings(text);
+    theirs.has_actions && ![LAUNCHERS_BINDINGS_INI, DEFAULT_BINDINGS_INI].iter().any(|usual| theirs.b.same_keys(&decode_bindings(usual).b))
+}
+
 /// How the camera turned by the mouse with a player's `bindings.ini`, if they have one: radians for a count, and whether up and down are swapped.
 pub(crate) fn look_before() -> Option<(f32, bool)> {
     let (path, exists) = configured_path();
@@ -3178,6 +3193,15 @@ pub(crate) fn window_message(hwnd: HWND, message: u32, wparam: usize, lparam: is
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_keys_of_the_players_own_count_as_changed() {
+        let usual = LAUNCHERS_BINDINGS_INI;
+        assert!(!changed(usual) && !changed(DEFAULT_BINDINGS_INI) && !changed("") && !changed("Sensitivity = 0.3"));
+        assert!(!changed(&usual.replace("AimSensitivity = 0.0015", "AimSensitivity = 0.003")));
+        assert!(!changed(&usual.replace("VehicleAutoCenter = off", "VehicleAutoCenter = auto")));
+        assert!(changed(&format!("{usual}\nHorn = T")) && changed(&usual.replace("Y = F", "Y = E")));
+    }
 
     #[test]
     fn a_layout_is_understood_as_a_whole() {

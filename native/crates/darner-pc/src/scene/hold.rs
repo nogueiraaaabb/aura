@@ -57,6 +57,8 @@ pub(super) struct Hold {
     /// Where the scene has its pictures taken from; whether it is so.
     camera: Option<Pose>,
     camera_up: bool,
+    /// How far the player's stick is held forward and to the right.
+    walk: [f32; 2],
     /// The player has the controls.
     theirs: bool,
 }
@@ -86,6 +88,10 @@ impl Hold {
         self.camera = from;
     }
 
+    pub(super) fn set_walk(&mut self, stick: [f32; 2]) {
+        self.walk = stick;
+    }
+
     /// The title's idle camera is up: what is on the screen is not what the scene is after.
     pub(super) fn idle(&self) -> bool {
         self.idle
@@ -102,6 +108,7 @@ impl Hold {
         self.empty = false;
         self.hidden = false;
         self.camera = None;
+        self.walk = [0.0; 2];
         // (Without a camera nothing of it fails.)
         let _ = self.tick(world);
     }
@@ -128,8 +135,12 @@ impl Hold {
             tracing::info!(times = self.idles, "scene hold: the title's idle camera {}", if idle { "came: the player steps until it goes" } else { "is gone" });
             self.idle = idle;
         }
+        let walks = self.walk != [0.0; 2];
+        if walks && !self.theirs {
+            world.walk(self.walk);
+        }
         // (Nor does the player step in the bench kit's flight, which has them where it wants them.)
-        if !self.theirs && !self.camera_up && world.flight().is_none() {
+        if !walks && !self.theirs && !self.camera_up && world.flight().is_none() {
             // (As far back as forward, or the player would wander off.)
             let every = if idle { STEP_TICKS } else { STEP_EVERY };
             if self.ticks % every < STEP_TICKS && (idle || self.ticks >= STEP_EVERY) {
@@ -208,6 +219,18 @@ mod tests {
         assert_eq!(tick(&mut hold), ["scale 0"]);
         hold.set_frozen(false);
         assert_eq!(tick(&mut hold), ["scale 1", "wind -1"]);
+        assert!(tick(&mut hold).is_empty());
+    }
+
+    #[test]
+    fn a_walk_holds_the_stick_every_tick_but_not_for_whoever_plays() {
+        let mut hold = Hold::default();
+        hold.set_walk([1.0, -0.5]);
+        assert_eq!((tick(&mut hold), tick(&mut hold)), (vec!["walk 1 -0.5".to_owned()], vec!["walk 1 -0.5".to_owned()]));
+        hold.set_theirs(true);
+        assert!(tick(&mut hold).is_empty());
+        hold.set_theirs(false);
+        hold.set_walk([0.0; 2]);
         assert!(tick(&mut hold).is_empty());
     }
 

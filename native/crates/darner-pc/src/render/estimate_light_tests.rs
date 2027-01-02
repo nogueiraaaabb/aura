@@ -301,6 +301,24 @@ fn alike(found: &[f32], right: &[f32]) -> [f32; 3] {
     [both / (part(found, a) * part(right, b)).max(1e-9), part(found, a) / a / (part(right, b) / b), a / b]
 }
 
+/// On the page of the two leads what faces the camera is lit by the backdrop, about twice as bright once a third of it comes back; what is empty is not.
+#[test]
+fn the_leads_are_lit_by_the_backdrop() {
+    let Some(bench) = Bench::new() else { return };
+    let small = [W / 2, H / 2];
+    bench.put(SENT, |_| (0..3).map(|c| u64::from(half(0.3)) << (16 * c)).sum());
+    bench.put(NORMAL, |i| if i as u32 % W < W / 8 { 0 } else { u64::from(oct24([0.0, -1.0, 0.0])) << 8 });
+    bench.put(MIRRORED, |_| 0);
+    bench.run(SENT, [DEPTH, DEPTH], Given::new([1.0, 0.0], [W, H]), &[(Part::Keep, [64, 36], 1), (Part::Mean, [1, 1], 1)]);
+    let parts = [(Part::StudioMeasure, [1, 1], 1), (Part::StudioShine, small.map(|s| s.div_ceil(8)), 1)];
+    bench.run(MIRRORED, [DEPTH, NORMAL], Given::new([1.0, 0.0], small), &parts);
+    let light = bench.got(MIRRORED);
+    let of = |x: u32| luminance(light[(H / 4 * small[0] + x) as usize]);
+    assert_eq!(of(W / 16), 0.0);
+    assert!((1.9..2.1).contains(&of(W * 3 / 8)), "{}", of(W * 3 / 8));
+    assert!(bench.gpu.complaints().is_empty(), "{:?}", bench.gpu.complaints());
+}
+
 /// A floor mirrors the room there is, once the camera is known.
 #[test]
 fn what_is_mirrored_is_what_is_there() {

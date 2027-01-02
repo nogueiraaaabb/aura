@@ -99,6 +99,10 @@ pub(crate) fn rows(settings: &Path) {
             give(variable, &said(i, value), &format!("{row} is kept"));
         }
     }
+    // (Whoever wants TrueKeys with them all the same has it from the menu's row, which keeps that.)
+    if !kept.contains_key("pc_controls") && darner_input::mnk::own_keys() {
+        give("DARNER_PC_CONTROLS", "darner", "the player has keys of their own in bindings.ini");
+    }
     let controls = kept.get("controls").and_then(|value| CONTROLS.iter().find(|(of, _)| of == value));
     for (variable, value) in controls.map_or(&[][..], |(_, all)| all) {
         give(variable, value, "controls is kept");

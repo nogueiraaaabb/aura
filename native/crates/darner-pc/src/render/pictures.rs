@@ -35,6 +35,13 @@ pub fn want_next(path: &Path) -> u64 {
     want_from(path, 1)
 }
 
+/// Wants the pictures of frames one right behind the other, the first as [`want`] has it: what flickers does so between two of them.
+pub fn want_row(paths: &[PathBuf]) {
+    for (i, path) in paths.iter().enumerate() {
+        want_from(path, LATER + i as u64);
+    }
+}
+
 fn want_from(path: &Path, later: u64) -> u64 {
     let from = frames::so_far() + later;
     let mut all = wishes();

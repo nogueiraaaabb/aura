@@ -1112,7 +1112,12 @@ impl Recorder {
                 self.write_down(Pipe::Graphics, "LEFT OUT (state)", None, None, None);
                 return;
             };
-            if !self.arguments(&list, Pipe::Graphics, made, quad) {
+            let ours = self.studio(&list);
+            let there = self.arguments(&list, Pipe::Graphics, made, quad);
+            if let Some(i) = ours {
+                self.forget_table(i);
+            }
+            if !there {
                 r.counts.left_out.fetch_add(1, Relaxed);
                 self.write_down(Pipe::Graphics, "LEFT OUT (arguments)", None, None, None);
                 return;

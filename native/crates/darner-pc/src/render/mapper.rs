@@ -9,6 +9,10 @@
 //! thread that does nothing else ([`Mapper::work`]). Whoever submits lists does not stand still for that thread: a queue may wait for a value of the fence
 //! that nobody has asked for yet. So it only wakes the thread. (It did it itself before that, or stood behind the thread's calls. 7 of 100 long
 //! frames on players' PCs had more than 5 ms in handing lists over, which was that and the driver's own call.)
+//!
+//! Windows takes no more than 128 changes of a queue's addresses that the card has not come to. Whoever brings one more stands still inside the call, and
+//! holds the driver's lock meanwhile: lists, new memory and the picture for the window all stand behind it. A street that comes into sight brings many
+//! hundreds. So they go in portions ([`PORTION`]), and the thread waits for the card with no lock in its hands ([`Mapper::makes_room`]).
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Acquire, Ordering::Relaxed, Ordering::Release};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -40,6 +44,11 @@ struct Asked {
     row: Row,
 }
 
+/// So many rows go to the queue before it has a signal behind them.
+const PORTION: usize = 24;
+/// So many portions may be on their way: with the signals well below the 128 that Windows takes.
+const ON_THE_WAY: u64 = 3;
+
 /// What the queue has not been told yet.
 struct Pending {
     rows: Vec<Asked>,
@@ -58,8 +67,13 @@ pub(crate) struct Mapper {
     pending: Mutex<Pending>,
     /// There is something for the thread.
     some: Condvar,
-    /// (One batch after the other, and the fence's values go up.)
-    telling: Mutex<()>,
+    /// (One batch after the other, and the fence's values go up.) The rows since the last portion's signal.
+    telling: Mutex<usize>,
+    /// How many portions are through, and how many were sent.
+    portions: ID3D12Fence,
+    sent_portions: AtomicU64,
+    /// How often the thread waited for the card so, and how long in all (microseconds).
+    held: [AtomicU64; 2],
     /// Somebody is in [`Mapper::work`].
     works: AtomicBool,
     /// The last value the queue was asked for.
@@ -114,12 +128,17 @@ impl Mapper {
             let queue: ID3D12CommandQueue = device.CreateCommandQueue(&desc).map_err(err("the mapping queue"))?;
             (queue, device.CreateFence(0, D3D12_FENCE_FLAG_NONE).map_err(err("the mapping fence"))?)
         };
+        // SAFETY: as above.
+        let portions = unsafe { device.CreateFence(0, D3D12_FENCE_FLAG_NONE) }.map_err(err("the portions' fence"))?;
         let made = Arc::new(Mapper {
             queue,
             fence,
             pending: Mutex::new(Pending { rows: Vec::new(), value: 1, asleep: false, wanted: false }),
             some: Condvar::new(),
-            telling: Mutex::new(()),
+            telling: Mutex::new(0),
+            portions,
+            sent_portions: AtomicU64::new(0),
+            held: Default::default(),
             works: AtomicBool::new(false),
             told: AtomicU64::new(0),
             calls: AtomicU64::new(0),
@@ -160,7 +179,7 @@ impl Mapper {
 
     /// Tells the queue of what it does not know yet.
     pub(super) fn tell(&self) -> Result<(), String> {
-        let _one = self.telling.lock().unwrap_or_else(|e| e.into_inner());
+        let mut since = self.telling.lock().unwrap_or_else(|e| e.into_inner());
         let (asked, value) = {
             let mut p = self.pending();
             if p.rows.is_empty() {
@@ -173,12 +192,36 @@ impl Mapper {
         let heap = |a: &Asked| a.heap.as_ref().map_or(0, |h| h.as_raw() as usize);
         let rows: Vec<_> = asked.iter().map(|a| (a.buffer.as_raw() as usize, heap(a), a.row)).collect();
         for (n, rows) in calls(&rows) {
-            self.call(&asked[n].buffer, asked[n].heap.as_ref(), &rows);
+            for rows in rows.chunks(PORTION) {
+                if *since + rows.len() > PORTION {
+                    self.makes_room()?;
+                    *since = 0;
+                }
+                self.call(&asked[n].buffer, asked[n].heap.as_ref(), rows);
+                *since += rows.len();
+            }
         }
         // SAFETY: our queue and fence.
         let done = unsafe { self.queue.Signal(&self.fence, value) }.map_err(err("the mapping's signal"));
         self.told.store(value, Release);
         done
+    }
+
+    /// A portion ends here. Waits until few enough are on their way.
+    fn makes_room(&self) -> Result<(), String> {
+        let n = self.sent_portions.fetch_add(1, Relaxed) + 1;
+        // SAFETY: our queue and fence; without an event the call returns when it has come so far.
+        unsafe {
+            self.queue.Signal(&self.portions, n).map_err(err("a portion's signal"))?;
+            let through = n.saturating_sub(ON_THE_WAY);
+            if self.portions.GetCompletedValue() < through {
+                let began = std::time::Instant::now();
+                self.portions.SetEventOnCompletion(through, Default::default()).map_err(err("a wait for a portion"))?;
+                self.held[0].fetch_add(1, Relaxed);
+                self.held[1].fetch_add(began.elapsed().as_micros() as u64, Relaxed);
+            }
+        }
+        Ok(())
     }
 
     fn call(&self, buffer: &ID3D12Resource, heap: Option<&ID3D12Heap>, rows: &[Row]) {
@@ -326,7 +369,7 @@ impl Mapper {
 
     pub(crate) fn line(&self) -> String {
         let n = |v: &AtomicU64| v.load(Relaxed);
-        format!("mappings: {} rows in {} calls behind {} signals; a queue waited for them {} times", n(&self.asked), n(&self.calls), n(&self.told), n(&self.waits))
+        format!("mappings: {} rows in {} calls behind {} signals; a queue waited for them {} times; {} portions, {} waits for room, {} ms", n(&self.asked), n(&self.calls), n(&self.told), n(&self.waits), n(&self.sent_portions), n(&self.held[0]), n(&self.held[1]) / 1000)
             + &self.carrier.as_ref().map_or(String::new(), |c| format!("; {}", c.line()))
     }
 }
@@ -406,6 +449,21 @@ pub(super) mod tests {
         m.settle();
         assert_eq!((m.done(), m.sent(), m.calls.load(Relaxed) - before), (n, n, 2));
         assert_eq!([40, 41, 3].map(seen), [0, 5, 5]);
+        // Far more than Windows takes at once: nobody stands still for good, and all of it lies where it should.
+        let many: Vec<_> = (0..1500).map(|i| row(30 + i % 6 * 2, i % 5, 1)).collect();
+        many.chunks(300).for_each(|rows| {
+            rows.iter().for_each(|r| m.map(&buffer, Some(&heap), &[*r]));
+            m.settle();
+        });
+        m.map(&buffer, Some(&heap), &(0..8).map(|i| row(30 + i * 2, i % 2, 1)).collect::<Vec<_>>());
+        for turn in 0..60 {
+            m.map(&buffer, Some(&heap), &(0..8).map(|i| row(30 + i * 2, (i + turn) % 2, 1)).collect::<Vec<_>>());
+            m.tell().expect("the queue");
+        }
+        m.settle();
+        assert!(m.sent_portions.load(Relaxed) >= 15 && m.done() == m.sent());
+        // (Turn 59: tile 1 at 30 and 34, which has 2 in it as 41 once showed, and tile 0 at 32.)
+        assert_eq!([30, 32, 34].map(seen), [2, 1, 2]);
         // A thread that does nothing else takes it there soon.
         let worker = m.clone();
         std::thread::spawn(move || worker.work());

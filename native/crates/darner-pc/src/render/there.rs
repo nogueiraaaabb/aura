@@ -7,6 +7,7 @@
 //! It holds only as long as nobody else writes there: [`Space`](super::space::Space) forgets a piece when its buffer goes, when another write touches it
 //! and when other memory comes behind its address. Of buffers the card writes nothing is kept.
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard};
 
 use super::space::GRANULE;
@@ -82,9 +83,60 @@ impl There {
     }
 }
 
+/// Whether comparing is worth its time where the processor writes in place: a sum reads every byte, as the write would. Of [`Pays::LOOK`] compared bytes
+/// three in ten have to be the same, or the next [`Pays::REST`] go unseen.
+#[derive(Default)]
+pub(super) struct Pays {
+    seen: AtomicU64,
+    same: AtomicU64,
+    rest: AtomicU64,
+}
+
+impl Pays {
+    const LOOK: u64 = 256 << 20;
+    const REST: u64 = 1 << 30;
+
+    /// Whether the next `n` bytes are compared. (Threads may count a little past each other: that moves the border, nothing else.)
+    pub(super) fn now(&self, n: u64) -> bool {
+        let rest = self.rest.load(Relaxed);
+        if rest != 0 {
+            self.rest.store(rest.saturating_sub(n), Relaxed);
+            return false;
+        }
+        if self.seen.fetch_add(n, Relaxed) + n >= Self::LOOK {
+            let (seen, same) = (self.seen.swap(0, Relaxed), self.same.swap(0, Relaxed));
+            if same * 10 < seen * 3 {
+                self.rest.store(Self::REST, Relaxed);
+            }
+        }
+        true
+    }
+
+    pub(super) fn same(&self, n: u64) {
+        self.same.fetch_add(n, Relaxed);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparing_rests_where_little_is_the_same() {
+        let (pays, piece) = (Pays::default(), 64 << 10);
+        let looked = Pays::LOOK / piece;
+        assert!((0..looked).all(|_| pays.now(piece)) && !pays.now(piece), "nothing was the same");
+        assert_eq!((0..).take_while(|_| !pays.now(piece)).count() as u64, Pays::REST / piece - 1);
+        let pays = Pays::default();
+        let half = (0..4 * looked).all(|n| {
+            let yes = pays.now(piece);
+            if n % 2 == 0 {
+                pays.same(piece);
+            }
+            yes
+        });
+        assert!(half, "half of it was");
+    }
 
     #[test]
     fn one_changed_byte_shows_wherever_it_is() {

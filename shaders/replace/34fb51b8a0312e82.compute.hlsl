@@ -390,7 +390,19 @@ void main(uint3 dtid : SV_DispatchThreadID)
     float4 reprojW = 0.0f;
     // (Leaves are thin and move: they would flicker.)
 #ifdef DARNER_CREASES
-    const float open = surfaceClass == LEAVES ? 1.0f : light_open(int2(pix), int2(maxCoord), N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy);
+    looks_frame = 0.61803399f * (float)(cbMain32.z & 63u);
+    const float looked = surfaceClass == LEAVES ? 1.0f : light_open(int2(pix), int2(maxCoord), N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy)
+        * light_grounded(int2(pix), int2(maxCoord), N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy);
+    // (What the pixels beside found counts as well where they are of the same surface: a few looks are few.)
+    float2 beside = float2(looked, 1.0f);
+    [unroll]
+    for (uint q = 0u; q < 3u; ++q)
+    {
+        const float4 its = q == 0u ? QuadReadAcrossX(float4(N, linearZ)) : q == 1u ? QuadReadAcrossY(float4(N, linearZ)) : QuadReadAcrossDiagonal(float4(N, linearZ));
+        const float found = q == 0u ? QuadReadAcrossX(looked) : q == 1u ? QuadReadAcrossY(looked) : QuadReadAcrossDiagonal(looked);
+        beside += dot(its.xyz, N) > 0.8f && abs(its.w - linearZ) < 0.03f * linearZ ? float2(saturate(found), 1.0f) : 0.0f;
+    }
+    const float open = beside.x / beside.y;
 #else
     const float open = 1.0f;
 #endif
@@ -856,6 +868,10 @@ void main(uint3 dtid : SV_DispatchThreadID)
                 prevComp = light_follows(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy,
                     light_pressed(curDiff), expCur.x, open, prevComp);
             }
+            if (surfaceClass == 0u && lightFrames <= EARLY)
+            {
+                curComp *= light_goes_on(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, prevPixF, expCur.x, prevExp, lightFrames);
+            }
             curComp = light_pressed(light_released(curComp) * open);
 #endif
             float  matteBlend = lightFactor;
@@ -882,7 +898,15 @@ void main(uint3 dtid : SV_DispatchThreadID)
 #else
     if ((enableReproj != 0u) & !lightFound)
     {
-        diffOut = light_released(light_round(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, light_pressed(curDiff), expCur.x, 1)) * open;
+        float3 fresh = light_round(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, light_pressed(curDiff), expCur.x, 1);
+#ifdef DARNER_CREASES
+        if (surfaceClass == 0u)
+        {
+            fresh *= light_goes_on(int2(pix), int2(maxCoord), surfaceClass, N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, prevPixF, expCur.x,
+                asfloat(prevExpBuf.Load(srv_bias(2u))), 1);
+        }
+#endif
+        diffOut = light_released(fresh) * open;
     }
 #endif
 
@@ -979,6 +1003,9 @@ void main(uint3 dtid : SV_DispatchThreadID)
     if (hasSpec)
     {
         float3 curSpec = curSpecTex.Load(int3(pix, 0)).xyz * expCur.x;
+#ifdef DARNER_CREASES
+        curSpec = gloss_calm(int2(pix), int2(maxCoord), N, pos, linearZ, rayDir, rayRight, rayDown, cam8.xy, curSpec, expCur.x, rough4) * lerp(1.0f, open, 0.8f);
+#endif
         float3 tmSpec  = tonemap_fwd(curSpec, tonemapScale);
 
 #ifdef DARNER_STEADY

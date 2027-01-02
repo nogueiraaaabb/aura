@@ -49,7 +49,10 @@ fn used(pool: &Pool) -> usize {
 
 /// Nothing is in use, and all room is one again.
 fn is_empty(pool: &Pool) -> bool {
-    used(pool) == 0 && pool.blocks.is_empty() && pool.shared.is_empty() && pool.landing.is_empty() && pool.free.0 == Free::new(pool.pages).0
+    let mut free = Free(pool.free.0.clone());
+    pool.warm.of.iter().enumerate().flat_map(|(order, all)| all.values().map(move |of| (of.0, order))).for_each(|(page, lane)| free.give(page, lane % ORDERS));
+    pool.going.iter().for_each(|&(page, lane, _)| free.give(page, lane % ORDERS));
+    used(pool) == 0 && pool.blocks.is_empty() && pool.shared.is_empty() && pool.landing.is_empty() && free.0 == Free::new(pool.pages).0
         && pool.room.iter().flatten().all(BTreeSet::is_empty)
 }
 
@@ -73,7 +76,7 @@ fn chunks_have_memory_where_the_engine_expects_it() {
     assert!(is_empty(&p) && WRONG.get() == 0);
     assert_eq!(p.figures.most.load(Relaxed) as usize, 11 * PAGE);
     // The memory is still there for the next.
-    assert_eq!(p.kept.pages, 11);
+    assert_eq!(p.warm.pages, 11);
     assert!(p.hand_out(a.list()));
     // SAFETY: as above.
     assert_eq!(unsafe { (a.at(6) as *const u8).read() }, 7);
@@ -139,7 +142,7 @@ fn what_is_to_stay_stays() {
     assert_eq!(used(&p), 3 * PAGE);
     let mut b = Asks::new(&[], &[4 * PAGE]);
     assert!(p.hand_out(b.list()));
-    assert_eq!(b.at(0), a.at(0) + 4 * PAGE);
+    assert!(b.at(0) >= a.at(0) + 4 * PAGE, "what stays is nobody else's, and the card's lies above");
     let mut rest = Asks::new(&[40 * SLOT], &[]);
     rest.0[3] = a.at(0) as u64;
     p.give_back(rest.list());
@@ -216,20 +219,18 @@ fn what_nobody_has_does_not_come_back() {
 
 #[test]
 fn memory_waits_a_while_for_the_next() {
-    let mut kept = Kept::new(1000, 10);
-    let gone = RefCell::new(Vec::new());
-    let give = |kept: &mut Kept, page, pages| kept.give(page, pages, |page, pages| gone.borrow_mut().push((page, pages)));
-    give(&mut kept, 100, 6);
-    give(&mut kept, 200, 4);
-    assert!(gone.borrow().is_empty() && kept.pages == 10);
-    // Two of the first are in use again; the rest of them have to go for the next, on both sides of those.
-    assert!(kept.take(102, 2) && !kept.take(105, 2) && kept.pages == 7);
-    give(&mut kept, 300, 4);
-    assert_eq!((gone.take(), kept.pages), (vec![(100, 2), (104, 1)], 8));
-    assert!(kept.take(200, 4) && kept.take(300, 4) && kept.pages == 0);
-    // More than there is room for at all.
-    give(&mut kept, 0, 64);
-    assert_eq!((gone.take(), kept.pages), (vec![(0, 64)], 0));
+    let mut warm = Warm::new(10);
+    let give = |warm: &mut Warm, one| {
+        warm.give(one);
+        warm.over(warm.most)
+    };
+    assert!(give(&mut warm, (96, 2, 3)).is_empty() && give(&mut warm, (200, 2, 4)).is_empty() && warm.pages == 7);
+    // One of its size, not one that has more memory than it takes.
+    assert_eq!([warm.take(2, 3), warm.take(2, 3), warm.take(1, 2), warm.take(2 * ORDERS, 1)], [Some((96, 3)), None, None, None]);
+    assert!(give(&mut warm, (300, 1, 2)).is_empty() && give(&mut warm, (400, 2, 3)).is_empty());
+    // The oldest goes for the next, and more than there is room for at all goes at once.
+    assert_eq!((give(&mut warm, (500, 2, 4)), warm.pages), (vec![(200, 2, 4)], 9));
+    assert_eq!((give(&mut warm, (0, 6, 64)), warm.pages), (vec![(300, 1, 2), (400, 2, 3), (500, 2, 4), (0, 6, 64)], 0));
 }
 
 #[test]
@@ -298,11 +299,16 @@ fn all_kinds_of_lists_in_any_order() {
                 assert!(unsafe { (asks.at(i) as *const u8).read() == sign && ((end - 1) as *const u8).read() == sign }, "somebody wrote there");
             }
             p.give_back(asks.list());
+            if round % 3 == 0 {
+                let these = std::mem::take(&mut p.going);
+                p.empty(&these);
+                p.cold(&these);
+            }
         }
         let own: u32 = p.blocks.values().map(Block::pages).sum();
         assert_eq!(used(&p), (own as usize + p.shared.len()) * PAGE);
         assert!(used(&p) <= 48 * MB, "over the budget");
-        assert!(p.kept.pages as usize * PAGE <= KEPT, "too much kept");
+        assert!(p.warm.pages as usize * PAGE <= KEPT, "too much kept");
     }
     assert!(out > 1000 && refused > 100, "{out} out, {refused} refused");
     live.iter_mut().for_each(|(asks, _)| p.give_back(asks.list()));

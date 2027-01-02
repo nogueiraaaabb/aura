@@ -9,6 +9,8 @@ use darner_game::hooks::{Function, Hooks};
 
 pub mod budget;
 pub mod car_detail;
+mod clock;
+mod contention;
 pub mod crowds;
 pub mod cutscene_bars;
 pub(crate) mod cutscene_question;
@@ -18,6 +20,7 @@ mod event_room;
 mod fast_sim;
 pub mod first_person;
 mod hair_shadow;
+pub(crate) mod hold;
 mod instance_list;
 pub(crate) mod jobs;
 pub mod map_cursor;
@@ -112,6 +115,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
         ranges::install(base, hooks)?;
         tables::install(base, hooks)?;
         textures::install(base)?;
+        hold::install(base)?;
+        contention::install(base)?;
         small::install(base, hooks)?;
         jobs::install(base)?;
         order::install(base, hooks)?;
@@ -136,6 +141,8 @@ pub unsafe fn install(base: usize) -> Result<(), String> {
     unsafe { cutscene_question::install(base) };
     // SAFETY: by contract.
     unsafe { finer::install(base) };
+    // SAFETY: by contract.
+    unsafe { clock::install(base) };
     // (Ends of the game players met, kept from happening.)
     record_guard::install(crate::title::BUILD, base);
     record_room::install(crate::title::BUILD, base);

@@ -961,7 +961,8 @@ pub(super) fn current(s: &State, i: usize) -> usize {
         return o.values.iter().position(|(v, _)| *v == run).unwrap_or(0);
     }
     let kept = match o.store {
-        Store::Menu => menu::value(s, o.key),
+        // (Nothing kept: keys of the player's own may have chosen, `base::begin`.)
+        Store::Menu => menu::value(s, o.key).or_else(|| (o.key == "pc_controls").then(|| std::env::var("DARNER_PC_CONTROLS").ok()).flatten()),
         Store::Controls => match o.key {
             "sensitivity" => {
                 let current = mouse::look_sensitivity();
@@ -1326,7 +1327,7 @@ pub(super) fn set(s: &mut State, i: usize, to: usize) {
         Store::Menu => menu::set_value(
             s,
             o.key,
-            ((to != default_of(o) || o.key == "ray_tracing") && !value.is_empty()).then_some(value),
+            ((to != default_of(o) || matches!(o.key, "ray_tracing" | "pc_controls")) && !value.is_empty()).then_some(value),
         ),
         Store::Controls => {
             let saved = match o.key {

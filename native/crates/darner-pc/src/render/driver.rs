@@ -14,14 +14,15 @@ use std::collections::BTreeSet;
 use std::ffi::c_void;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
+use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use windows::Win32::Foundation::{CloseHandle, FILETIME};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::System::Memory::{MEM_COMMIT, MEM_MAPPED, MEMORY_BASIC_INFORMATION, VirtualQuery};
 use windows::Win32::System::ProcessStatus::K32GetMappedFileNameW;
-use windows::Win32::System::Threading::{GetCurrentProcess, GetThreadTimes, OpenThread, SetThreadPriority, THREAD_PRIORITY_LOWEST, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION};
+use windows::Win32::System::Threading::{GetCurrentProcess, GetThreadTimes, OpenThread, SetThreadPriority, THREAD_PRIORITY, THREAD_PRIORITY_LOWEST, THREAD_PRIORITY_NORMAL, THREAD_QUERY_LIMITED_INFORMATION, THREAD_SET_LIMITED_INFORMATION};
 use windows::core::Interface;
 
 use crate::d3d::err;
@@ -53,14 +54,56 @@ pub(super) fn learnt_nothing(device: &ID3D12Device) -> Result<(), String> {
         .map_err(err("what the driver learnt"))
 }
 
+/// The driver opens its file at the first pipeline it has to compile, and never came back from that on a player's GTX 1660 SUPER (driver 617.14): seven
+/// starts of seven stood still inside of it with a lock of the driver's held, for which the engine's first frame waited until it ended itself. So what
+/// was open then is written down in this file beside ours, and the next start throws it away ([`heal`]) before there is a device.
+const OPENS: &str = "driver-opens.txt";
+/// How long the driver may take for it before its files are written down, and until when the engine is told that it gets on.
+const LONG: Duration = Duration::from_secs(8);
+const LONGEST: Duration = Duration::from_secs(60);
+/// Since when it opens its file.
+static OPENING: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+
+/// Whether the driver still opens its file and may take longer. Asked again and again; what is open is written down once, in `folder`.
+pub(super) fn opens(folder: Option<&Path>) -> bool {
+    let mut opening = OPENING.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((since, told)) = opening.as_mut() else { return false };
+    let took = since.elapsed();
+    if took >= LONG && !*told {
+        *told = true;
+        let names = files();
+        tracing::warn!("PC renderer: the driver does not get through with its own file ({}); if it ends so, the next start throws that away", names.join("; "));
+        if let Some(Err(why)) = folder.map(|folder| std::fs::write(folder.join(OPENS), names.join("\n"))) {
+            tracing::warn!("PC renderer: {OPENS}: {why}");
+        }
+    }
+    took < LONGEST
+}
+
+/// Before the device: where the driver did not get through with its file in the run before, that goes. It makes another one.
+pub(super) fn heal(folder: &Path) {
+    let note = folder.join(OPENS);
+    let Ok(names) = std::fs::read_to_string(&note) else { return };
+    let names: Vec<String> = names.lines().map(str::to_owned).collect();
+    let bytes = local().map_or(0, |local| forget_in(&local, &names));
+    let _ = std::fs::remove_file(note);
+    tracing::warn!("PC renderer: the driver did not get through with its own file in the run before: {} MiB of it are deleted, and it makes another one", bytes >> 20);
+}
+
 /// A number no start had before, as far as anybody can tell.
 fn now() -> u32 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| (d.as_nanos() / 100) as u32)
 }
 
 /// Has the driver compile something it never saw, and says how long that took.
-pub(super) fn wake(device: &ID3D12Device) -> Result<Duration, String> {
-    compile(device, now())
+pub(super) fn wake(device: &ID3D12Device, folder: Option<&Path>) -> Result<Duration, String> {
+    let opening = |now| std::mem::replace(&mut *OPENING.lock().unwrap_or_else(PoisonError::into_inner), now);
+    opening(Some((Instant::now(), false)));
+    let took = compile(device, now());
+    if let (Some((_, true)), Some(folder)) = (opening(None), folder) {
+        let _ = std::fs::remove_file(folder.join(OPENS));
+    }
+    took
 }
 
 /// A small program under a root signature with `number` in it: that makes it another one to the driver.
@@ -231,13 +274,36 @@ fn theirs() -> impl Iterator<Item = u32> {
 
 /// Lets those threads run where nobody else wants to. In play they took 2 to 3.4 of 16 processors all the time, to make better what runs already, while the
 /// game had none left in its long frames. (Not the priority for idle threads: one that holds a lock of the driver's has to come to its end some time.)
+///
+/// And all of them on two processors: a processor with two threads a core that has them everywhere gives the game's thread beside each only part of the
+/// core, whatever their rank (30 December 2026, Xeon with 8 cores: 2.4 to 3 of 16 all through play, up to 4).
 /// How many there are.
 fn step_back() -> usize {
+    stand(THREAD_PRIORITY_LOWEST, !HELPED.load(Relaxed))
+}
+
+/// The picture is late, and those threads may have what it waits for.
+static HELPED: AtomicBool = AtomicBool::new(false);
+
+/// The game stands still, or goes on again (`None`). A draw that needs a program one of those threads has under way waits for it, and the whole game for the
+/// draw. In their corner, up to eight of them on two processors, 0.3 s of work took 1.7 s (1 January 2027: two freezes in 24 minutes, with 12 of 16
+/// processors idle). So they get every processor nobody else wants, and if that is not enough (`Some(true)`) a rank like everybody's.
+pub(super) fn help(how: Option<bool>) {
+    HELPED.store(how.is_some(), Relaxed);
+    stand(if how == Some(true) { THREAD_PRIORITY_NORMAL } else { THREAD_PRIORITY_LOWEST }, how.is_none());
+}
+
+fn stand(rank: THREAD_PRIORITY, corner: bool) -> usize {
     let one = |id| {
         // SAFETY: a handle for the one call, closed behind it.
         unsafe {
             let thread = OpenThread(THREAD_SET_LIMITED_INFORMATION, false, id).ok()?;
-            let set = SetThreadPriority(thread, THREAD_PRIORITY_LOWEST);
+            let set = SetThreadPriority(thread, rank);
+            if corner {
+                crate::system::cores::into_the_corner(thread.0);
+            } else {
+                crate::system::cores::out_of_the_corner(thread.0);
+            }
             let _ = CloseHandle(thread);
             set.ok()
         }
@@ -270,7 +336,7 @@ pub(super) fn look(last: &mut Option<(Instant, Duration)>) {
     static MOST: AtomicU64 = AtomicU64::new(0);
     let count = step_back() as u64;
     if MOST.fetch_max(count, Relaxed) < count {
-        tracing::info!("PC renderer: {count} threads the driver compiles on with run behind all others");
+        tracing::info!("PC renderer: {count} threads the driver compiles on with run behind all others, on two processors where there are eight");
     }
     let now = (Instant::now(), behind());
     if let Some((when, was)) = last.replace(now) {
@@ -344,8 +410,38 @@ mod tests {
         while step_back() == 0 {
             std::thread::yield_now();
         }
+        // (A game that stands still gives them a rank like everybody's, and takes it back.)
+        let helped = run("D3D Background Thread 8");
+        while !darner_loader::Thread::others().iter().any(|t| t.name() == "D3D Background Thread 8") {
+            std::thread::yield_now();
+        }
+        help(Some(true));
+        let was = (helped.0.send(()), helped.1.join().unwrap()).1;
+        help(None);
         let is = [theirs, ours].map(|(go, thread)| (go.send(()), thread.join().unwrap()).1);
-        assert_eq!(is, [THREAD_PRIORITY_LOWEST.0, THREAD_PRIORITY_NORMAL.0]);
+        assert_eq!((was, is), (THREAD_PRIORITY_NORMAL.0, [THREAD_PRIORITY_LOWEST.0, THREAD_PRIORITY_NORMAL.0]));
+    }
+
+    #[test]
+    fn a_driver_that_opens_its_file_for_long_is_written_down_once() {
+        let folder = crate::render::compiled::tests::folder("opens");
+        std::fs::create_dir_all(&folder).unwrap();
+        let note = folder.join(OPENS);
+        let opening = |now| *OPENING.lock().unwrap() = now;
+        opening(None);
+        assert!(!opens(Some(&folder)));
+        opening(Some((Instant::now(), false)));
+        assert!(opens(Some(&folder)) && !note.exists());
+        opening(Instant::now().checked_sub(LONG).map(|since| (since, false)));
+        assert!(opens(Some(&folder)) && note.exists());
+        opening(Instant::now().checked_sub(LONGEST).map(|since| (since, true)));
+        assert!(!opens(Some(&folder)));
+        opening(None);
+        // (What is no file of the driver's stays, whoever wrote it there.)
+        std::fs::write(&note, "NVIDIA\\DXCache\\settings.txt").unwrap();
+        heal(&folder);
+        assert!(!note.exists());
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -457,7 +553,7 @@ mod tests {
     #[test]
     fn the_driver_compiles_what_it_is_woken_with() {
         let Some(gpu) = Gpu::get() else { return };
-        let first = wake(&gpu.device).expect("a pipeline");
+        let first = wake(&gpu.device, None).expect("a pipeline");
         let number = now();
         let took = [number, number, number, number ^ 1, number ^ 2].map(|n| compile(&gpu.device, n).expect("a pipeline").as_secs_f64() * 1000.0);
         println!("woken in {:.1} ms; then a new number, twice the same, two new: {took:.2?} ms", first.as_secs_f64() * 1000.0);

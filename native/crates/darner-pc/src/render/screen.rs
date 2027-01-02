@@ -313,7 +313,7 @@ impl State {
         }
         self.catch_up()?;
         let gathers = through && self.gathers();
-        let inputs = if gathers || each > 0 { generate::take() } else { None };
+        let mut inputs = if gathers || each > 0 { generate::take() } else { None };
         // (Apart from it, if there is something apart. Intel's wants it in any case.)
         let apart = inputs.is_some() && (intels || over.is_some() || !panes.is_empty());
         // (A frame is not to be lost for it.)
@@ -407,6 +407,21 @@ impl State {
             };
             barrier(&list, buffer, now, Use::Shown);
             if let Some(intel) = &chain.intel {
+                // (What goes with the camera stays where it is: its library shows the pictures itself, and nobody mends them behind it.)
+                let whole = canvas.at == [0; 2] && canvas.picture == size;
+                if let Some((inputs, plain)) = inputs.as_mut().zip(plain.as_ref()).filter(|_| whole) {
+                    let of = super::dlssg::For { size, format: shown, render: inputs.said.render };
+                    if let Some(mend) = self.generated.mends(&self.device, of) {
+                        let mut m = lock(&mend);
+                        let moved = if inputs.said.reset { Ok(None) } else { m.movements(&list, &plain.0, inputs) };
+                        m.keep(&list, Some(&plain.0));
+                        drop(m);
+                        flight.keeps.push(Box::new((mend, inputs.copies.clone())));
+                        if let Ok(Some(vectors)) = moved {
+                            inputs.copies = Arc::new(generate::Copies { depth: inputs.copies.depth.clone(), vectors, of: inputs.copies.of });
+                        }
+                    }
+                }
                 let of = inputs.as_ref().zip(plain.as_ref());
                 // (Its buffers may be new since the frame began.)
                 reflex::by_intel(Some(intel.latency()));

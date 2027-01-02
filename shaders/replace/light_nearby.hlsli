@@ -140,4 +140,56 @@ float3 light_round(int2 pix, int2 last, uint kind, float3 N, float3 pos, float z
     return lerp(own, sum.xyz / sum.w, leaves ? 1.0f : saturate((float)(EARLY + 1 - frames) / 3.0f));
 }
 
+/// By how much the light of a point that was just uncovered is to be made more or less, so that it goes on with the surface it is part of. While
+/// the view moves the light of a frame alone is off by some hundredths; what was seen before keeps its own through that, and what a pillar or somebody
+/// had covered stood beside it in another shade, as if cut out. Asked is the surface further on, where it has light of many frames: what that is to
+/// this frame's there. `from`: where the point was in the frame before.
+static const float2 GOES_ON = float2(0.85f, 1.4f);
+float light_goes_on(int2 pix, int2 last, uint kind, float3 N, float3 pos, float z, float3 ray, float3 right, float3 down, float2 toDepth, float2 from,
+    float exposure, float exposureWas, int frames)
+{
+    static const int2 PLACES[12] = { int2(20, 0), int2(-20, 0), int2(0, 20), int2(0, -20), int2(29, 29), int2(-29, 29), int2(29, -29), int2(-29, -29),
+        int2(76, 0), int2(-76, 0), int2(0, 76), int2(0, -76) };
+    const float3 LUMA = float3(0.2126f, 0.7152f, 0.0722f);
+    const float invZ = 1.0f / max(9.99999975e-06f, z);
+    float3 sum = 0.0f;
+    [loop]
+    for (uint i = 0u; i < 12u; ++i)
+    {
+        const int2 at = pix + PLACES[i];
+        const int2 was = int2(round(from)) + PLACES[i];
+        if (any(at < 0) || any(at > last) || any(was < 0) || any(was > last))
+        {
+            continue;
+        }
+        const float depth = depthTex.Load(int3(at, 0)).x;
+        const uint flags = gbufMatTex.Load(int3(at, 0)).y;
+        const uint low = flags & 7u;
+        const uint its = (low & 3u) == 1u ? 1u : low == 2u ? 2u : (low == 3u || (flags & 64u) != 0u) ? 3u : 0u;
+        const uint meta = asuint(prevMetaTex.Load(int3(was, 0)).x);
+        if (depth == 0.0f || its != kind || (meta >> 6u) != kind || (meta & 15u) <= (uint)EARLY)
+        {
+            continue;
+        }
+        const float away = toDepth.x / ((toDepth.y + 1.0f) - depth);
+        const float3 there = away * (ray + (float)PLACES[i].x * right + (float)PLACES[i].y * down);
+        const uint3 n8 = uint3(255.0f * gbufNormTex.Load(int3(at, 0)).xyz);
+        const uint n24 = n8.x | (n8.y << 8u) | (n8.z << 16u);
+        const float alike = dot(N, decode_oct(mad(0.000488400517f, float2(n24 & 4095u, (n24 >> 12u) & 4095u), -1.0f)));
+        const float off = abs(abs(prevDepthTex.Load(int3(was, 0)).x) - away) / max(away, 9.99999975e-06f);
+        const float w = (1.0f - saturate(50.0f * invZ * abs(dot(N, there - pos)))) * saturate(4.0f * alike - 2.0f) * saturate(2.0f - 40.0f * off);
+        if (w > 0.0f)
+        {
+            sum += w * float3(dot(light_pressed(max(prevDiffTex.Load(int3(was, 0)).xyz * exposureWas, 0.0f)), LUMA),
+                dot(light_pressed(max(curDiffTex.Load(int3(at, 0)).xyz * exposure, 0.0f)), LUMA), 1.0f);
+        }
+    }
+    if (!(sum.y > 0.0f))
+    {
+        return 1.0f;
+    }
+    // (Of one or two places the light of this frame says little.)
+    return lerp(1.0f, clamp(sum.x / sum.y, GOES_ON.x, GOES_ON.y), saturate(sum.z / 3.0f) * saturate((float)(EARLY + 1 - frames) / 3.0f));
+}
+
 #endif

@@ -20,6 +20,7 @@ use windows::core::{HSTRING, Interface};
 
 use super::decode::{self, Part, family, members, pc_format, typeless};
 use super::fast::Map;
+use super::first::First;
 use super::resources::{self, What};
 use super::{sizes, stale};
 use super::mapper::{Mapper, Row};
@@ -51,6 +52,11 @@ const KINDS: usize = 64;
 
 /// How often something was done with one whose place another had taken already: what was written then is lost.
 static LATE: AtomicU64 = AtomicU64::new(0);
+
+thread_local! {
+    /// This thread makes one nobody has asked for yet ([`First`]).
+    static AHEAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The title's description of a texture, read out of `D3D12_RESOURCE_DESC`'s words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -565,6 +571,8 @@ pub(crate) struct Textures {
     beside: AtomicBool,
     /// Who puts memory behind twins when they are written ([`Late`]). (Without him they have it from the beginning.)
     late: OnceLock<Arc<Mapper>>,
+    /// Those of the world's first frame.
+    first: First,
     /// Those the log has heard of ([`Self::took_over`]).
     kinds: Mutex<HashSet<(Shape, bool)>>,
 }
@@ -622,6 +630,7 @@ impl Textures {
             left: OnceLock::new(),
             beside: AtomicBool::new(false),
             late: OnceLock::new(),
+            first: First::default(),
             kinds: Mutex::default(),
         })
     }
@@ -634,6 +643,11 @@ impl Textures {
     /// Who puts memory behind the twins of depth textures once shaders write them. (Once.)
     pub(crate) fn twins_come_late(&self, mapper: &Arc<Mapper>) {
         let _ = self.late.set(mapper.clone());
+    }
+
+    /// Where it is written down which pictures the world's first frame needs. (Once.)
+    pub(crate) fn remembers(&self, folder: &std::path::Path) {
+        self.first.begin(folder);
     }
 
     /// Who is told of memory that was shown for a texture and needs to be no longer. (Once.)
@@ -760,6 +774,9 @@ impl Textures {
         // SAFETY: as above.
         let mips = unsafe { resource.GetDesc() }.MipLevels.into();
         self.counts.bytes.fetch_add(all, Relaxed);
+        if !beside {
+            super::door::takes(all);
+        }
         if stale::goes_last(all, flags) {
             let own = |n: usize| twins[n].as_ref().filter(|_| late.is_none());
             let these: Vec<&ID3D12Resource> = [Some(&resource), own(0), own(1)].into_iter().flatten().collect();
@@ -810,23 +827,26 @@ impl Textures {
             let all = self.by_object.read().unwrap_or_else(|e| e.into_inner());
             self.beside.store(all.values().any(|t| t.beside), Relaxed);
             these.extend(all.iter().filter(|(_, t)| t.beside && !t.used.is_least()).map(|(&o, t)| (o, t.clone())));
+            // (Until its turn the card reads it where it is.)
+            let all = these.iter().map(|(_, t)| t.bytes).sum();
+            these.truncate(stale::come_back(these.iter().map(|(_, t)| t.bytes), !super::door::has(all)));
         }
         if let Some(now) = full {
             // (What the title's processor reads in place is written for it; one with samples is no picture that waits for anybody.)
             let every = self.all();
             let lies = lies(&every);
-            let left = super::limit::ordinary_left();
+            let (left, outside, waits) = (super::limit::ordinary_left(), super::strayed::bytes(), stale::waits());
             let (all, idle): (Vec<_>, Vec<_>) = every
                 .into_iter()
                 .zip(&lies)
-                .filter(|((_, t), l)| !t.beside && t.in_place.is_none() && t.title.samples == 1 && now.saturating_sub(l.last) >= stale::WRITTEN_OVER)
+                .filter(|((_, t), l)| !t.beside && t.in_place.is_none() && t.title.samples == 1 && now.saturating_sub(l.last) >= waits.over)
                 .map(|((o, t), l)| {
-                    let idle = stale::Idle { bytes: t.bytes, last: l.last, back: t.back, over: stale::written_over(l, &lies) };
+                    let idle = stale::Idle { bytes: t.bytes, last: l.last, back: t.back, over: stale::written_over(l, &lies), picture: stale::is_picture(l.size) };
                     ((o, t), idle)
                 })
-                .filter(|(_, idle)| stale::with_room(idle, left))
+                .filter(|(_, idle)| stale::with_room(idle, left, outside))
                 .unzip();
-            these.extend(stale::go_beside(&idle, now).into_iter().map(|i| all[i].clone()));
+            these.extend(stale::go_beside(&idle, now, waits).into_iter().map(|i| all[i].clone()));
         }
         these
     }
@@ -912,6 +932,7 @@ impl Textures {
         match self.make(shape) {
             Ok(mut t) => {
                 (t.laid, t.in_place) = (words[11], self.in_place(&t, object, words));
+                self.first.made(shape, t.bytes, AHEAD.get());
                 let t = Arc::new(t);
                 #[cfg(test)]
                 tests::MEANWHILE.take().into_iter().for_each(|f| f());
@@ -952,6 +973,7 @@ impl Textures {
         if address != 0 {
             self.targets.write().unwrap_or_else(|e| e.into_inner()).insert(address, object);
         }
+        self.first.said(object);
     }
     /// The last one it made there, for a view that names it by the address.
     pub(crate) fn target_at(&self, address: u64) -> Option<usize> {
@@ -1109,6 +1131,27 @@ impl Textures {
             }
         }
         self.waiting.fetch_sub(done.iter().filter(|g| !g.held).map(|g| g.tex.bytes).sum(), Relaxed);
+        self.first.frame(
+            |object| match super::resources::what(object) {
+                Some(super::resources::What::Texture { desc, .. }) if self.get(object).is_none() => Some(Shape::of(&desc)).filter(Shape::drawn),
+                _ => None,
+            },
+            |object, shape| {
+                let Some(super::resources::What::Texture { desc, .. }) = super::resources::what(object) else { return None };
+                if Shape::of(&desc) != shape || !super::door::has(shape.width * u64::from(shape.height) * 8) {
+                    return None;
+                }
+                AHEAD.set(true);
+                let made = self.of(object, &desc);
+                AHEAD.set(false);
+                let made = made?;
+                // (The engine may have given it up on another thread at this moment.)
+                if !matches!(super::resources::what(object), Some(super::resources::What::Texture { desc, .. }) if Shape::of(&desc) == shape) {
+                    self.released(object, made.id);
+                }
+                Some(made.bytes)
+            },
+        );
         self.tell_of_many(done.iter().map(|g| g.tex.bytes).sum());
         // (Freed outside the lock, and not by the engine's thread: [`super::away`].)
         super::away::goes(done.into_iter().map(|g| g.tex));

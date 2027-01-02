@@ -1508,7 +1508,7 @@
         "setting.tree_tessellation_enabled.about": "Teselado de los árboles.",
         "setting.tree_tessellation_enabled.label": "Teselado de árboles",
         "setting.upscaler.about": "Elige entre NVIDIA DLSS, AMD FSR (FSR 4 en tarjetas AMD compatibles y FSR 3.1 en las demás) o DittoSR. Para usar DittoSR, coloca la carpeta dittosr junto a aura.exe o indica su ruta en DARNER_DITTOSR_PATH. Si lo desactivas, el juego renderiza a dos tercios de la resolución de salida.",
-        "setting.upscaler.about.native": "Qué escala la imagen: NVIDIA DLSS (tarjetas RTX) o AMD FSR (FSR 4 si la tarjeta lo admite; si no, FSR 3.1). Desactivado: el escalador del juego, según la escala de renderizado. OptiScaler: FSR o XeSS en cualquier tarjeta en lugar de DLSS, a partir del próximo inicio.",
+        "setting.upscaler.about.native": "Qué escala la imagen: NVIDIA DLSS (tarjetas RTX) o AMD FSR (FSR 4.1 en RX 6000 o más nueva; si no, FSR 3.1). Desactivado: el escalador del juego, según la escala de renderizado. OptiScaler: FSR o XeSS en cualquier tarjeta en lugar de DLSS, a partir del próximo inicio.",
         "setting.upscaler.label": "Escalador",
         "setting.upscaler_mode.about": "Con DLSS, FSR o DittoSR, cada dimensión se calcula como un porcentaje de la de salida y se redondea al múltiplo de 16 píxeles más cercano. Nativo 100 % (solo antialiasing), ultra calidad 77 %, calidad 66,7 %, equilibrado 58 %, rendimiento 50 % y rendimiento ultra 33,3 %.",
         "setting.upscaler_mode.label": "Modo DLSS/FSR4",

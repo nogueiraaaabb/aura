@@ -166,8 +166,9 @@ impl Blocks {
         };
         let at = free.unwrap_or_else(|| {
             let layout = Self::layout(class);
-            // SAFETY: a layout of some size. (Noughts: nobody ever sees what somebody else left there.)
-            let at = unsafe { std::alloc::alloc_zeroed(layout) };
+            // SAFETY: a layout of some size. (Not filled with noughts: this is the engine's thread in the middle of its tick, and up to 260 MiB of them
+            // in one frame made the world stand still. What was used before has none either, and only what has landed is looked at.)
+            let at = unsafe { std::alloc::alloc(layout) };
             if at.is_null() {
                 std::alloc::handle_alloc_error(layout);
             }

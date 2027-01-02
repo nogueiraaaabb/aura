@@ -677,8 +677,9 @@ impl<T> Default for Pace<T> {
 }
 
 impl<T: Clone> Pace<T> {
-    /// The most frames that wait. (The engine is two ahead of the card, and one is being shown.)
-    pub(super) const MOST: usize = 3;
+    /// The most frames that wait. (The engine is two ahead of the card, one is being shown, and that one may still be there when the next is ready: with many
+    /// pictures its own comes last, and nothing of it is to be lost for a frame that came a little early.)
+    pub(super) const MOST: usize = 4;
 
     /// A frame with `each` pictures and its own; the card has made them at signal `made`. Where too many wait, the oldest is left out.
     pub(super) fn plan(&mut self, of: T, each: u32, made: u64) {
@@ -712,13 +713,14 @@ impl<T: Clone> Pace<T> {
         let Some(ready) = turn.ready else { return Next::Card };
         let (from, step) = *turn.from.get_or_insert_with(|| {
             let step = self.every / (turn.each + 1);
-            // (Where the last frame's steps end, if that is no more than half a step from now: frames do not come as evenly as they are shown.)
-            let from = self.free.map_or(ready, |free| free.clamp(ready, ready + step / 2));
+            // (Where the last frame's steps end, if that is not too long from now: frames do not come as evenly as they are shown. With many pictures a
+            // step is short, and frames are no more even for it: what may be waited for is a part of the frame.)
+            let from = self.free.map_or(ready, |free| free.clamp(ready, ready + (self.every / 4).max(step / 2)));
             (from.max(now), step)
         });
         let at = from + step * turn.next;
-        // (The frame behind it has waited for a step already: the engine's own is shown, and that one follows.)
-        let late = behind.is_some_and(|ready| ready + step < now);
+        // (The frame behind it has waited for half a frame already: the engine's own is shown, and that one follows.)
+        let late = behind.is_some_and(|ready| ready + (self.every / 2).max(step) < now);
         if at > now && !late {
             return Next::At(at);
         }

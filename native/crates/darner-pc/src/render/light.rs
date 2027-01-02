@@ -80,7 +80,12 @@ fn part(programs: [Option<u64>; 4]) -> u8 {
 
 /// Whether it is not recorded now.
 pub(super) fn left_out(part: u8) -> bool {
-    part != 0 && part & WITHOUT.load(Relaxed) != 0
+    if part == 0 {
+        return false;
+    }
+    // (What glass mirrors by the estimate has no sky in it that would glow, and is seen only behind this pass.)
+    let part = if super::recorder::estimate::glass_mirrors() { part & !GLASS } else { part };
+    part & WITHOUT.load(Relaxed) != 0
 }
 
 #[cfg(test)]

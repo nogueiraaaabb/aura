@@ -76,6 +76,8 @@ pub(super) trait World {
     }
     /// Has the player take a step too small to see, as a stick barely moved does: forward, or back.
     fn step(&self, _forward: bool) {}
+    /// Holds the player's stick so far forward and to the right, of 1, for this tick.
+    fn walk(&self, _stick: [f32; 2]) {}
     /// The title is saving.
     fn saving(&self) -> bool {
         false
@@ -231,6 +233,16 @@ impl World for Natives<'_> {
             }
         }
     }
+    fn walk(&self, [forward, side]: [f32; 2]) {
+        /// The joaat hash of `INPUT_MOVE_LR` (1 is to the right).
+        const SIDE: u32 = 0x4D8F_B4C1;
+        for (control, way) in super::go::WALK {
+            if forward > 0.0 || way < 0.0 {
+                self.press(control, way * forward);
+            }
+        }
+        self.press(SIDE, side);
+    }
     fn saving(&self) -> bool {
         self.call(Native::IsSaveInProgress, &mut cells(&[]), 0, 1).0[0] & 0xFF != 0
     }
@@ -322,6 +334,9 @@ impl World for Fake {
     }
     fn step(&self, forward: bool) {
         self.steps.borrow_mut().push(forward);
+    }
+    fn walk(&self, [forward, side]: [f32; 2]) {
+        self.did.borrow_mut().push(format!("walk {forward} {side}"));
     }
     fn saving(&self) -> bool {
         self.saves.get()

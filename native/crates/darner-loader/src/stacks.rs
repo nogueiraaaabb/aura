@@ -66,6 +66,12 @@ pub struct Thread {
 }
 
 impl Thread {
+    /// Whether a running thread can be looked at without danger: Windows 10 only has the unwinder that reads past the stack ([`within_limits`]), and
+    /// that ended two games (30 December 2026).
+    pub fn safely() -> bool {
+        within_limits().is_some()
+    }
+
     /// All but the calling one. (Those that end in the meantime are left out.)
     pub fn others() -> Vec<Thread> {
         within_limits();
@@ -118,6 +124,39 @@ impl Thread {
         }
     }
 
+    /// As [`Thread::stack`], but without any unwinder, so on Windows 10 too: the top of its stack is copied while it is stopped, and read when it goes
+    /// on. Every word there that a call would have left is a caller, or was one: among the true ones there are some of calls that are over.
+    pub fn callers(&self, frames: &mut Vec<u64>) {
+        const WORDS: usize = 2048;
+        const MOST: usize = 28;
+        frames.clear();
+        let mut words: Vec<u64> = Vec::with_capacity(WORDS);
+        // SAFETY: zeroed is a valid CONTEXT.
+        let mut context = Aligned(unsafe { std::mem::zeroed() });
+        context.0.ContextFlags = CONTEXT_FULL_AMD64;
+        // SAFETY: as in `stack`. From where its stack pointer is to the base everything is there; no more than that is read.
+        unsafe {
+            if SuspendThread(self.handle) == u32::MAX {
+                return;
+            }
+            let known = GetThreadContext(self.handle, &mut context.0) != 0;
+            if known {
+                let (high, low, at) = (self.teb.add(1).read_volatile(), self.teb.add(2).read_volatile(), context.0.Rsp as usize);
+                if at.is_multiple_of(8) && (low..high).contains(&at) {
+                    let n = ((high - at) / 8).min(WORDS);
+                    std::ptr::copy_nonoverlapping(at as *const u64, words.as_mut_ptr(), n);
+                    words.set_len(n);
+                }
+            }
+            ResumeThread(self.handle);
+            if !known {
+                return;
+            }
+        }
+        frames.push(context.0.Rip);
+        frames.extend(words.into_iter().filter(|&w| called(w)).take(MOST));
+    }
+
     /// The beginning of the function `address` lies in (or of the part of it that has unwind data of its own); itself if nobody knows.
     pub fn function(address: u64) -> u64 {
         let mut image = 0;
@@ -156,6 +195,24 @@ impl Drop for Thread {
         // SAFETY: we opened it.
         unsafe { CloseHandle(self.handle) };
     }
+}
+
+/// Whether `address` is right behind a call.
+fn called(address: u64) -> bool {
+    let mut image = 0;
+    // SAFETY: looks up the entry of the function table that covers the address, if any. Then its function is there, from its beginning on.
+    let code = unsafe {
+        let entry = RtlLookupFunctionEntry(address, &mut image, std::ptr::null_mut());
+        if entry.is_null() {
+            return false;
+        }
+        let begins = image + u64::from((*entry).BeginAddress);
+        let n = address.saturating_sub(begins).min(7) as usize;
+        std::slice::from_raw_parts((address - n as u64) as *const u8, n)
+    };
+    let back = |n: usize| code.len().checked_sub(n).map(|at| &code[at..]);
+    // (A call to a place, or to what a register or a word of memory says.)
+    back(5).is_some_and(|c| c[0] == 0xE8) || [2, 3, 4, 6, 7].into_iter().filter_map(back).any(|c| c[0] == 0xFF && c[1] >> 3 & 7 == 2)
 }
 
 fn ids_of_others() -> Vec<u32> {
@@ -326,10 +383,13 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(found(&frames), "{:?}", frames.iter().map(|&pc| locate(pc as usize)).collect::<Vec<_>>());
+        // Without the unwinder it is found as well.
+        thread.callers(&mut frames);
+        assert!(found(&frames), "{:?}", frames.iter().map(|&pc| locate(pc as usize)).collect::<Vec<_>>());
         go_on.send(()).unwrap();
         assert_eq!(one.join().unwrap(), id);
         // One that has ended has no stack any more.
-        thread.stack(&mut frames);
+        thread.callers(&mut frames);
         assert!(frames.is_empty());
         assert_eq!(Thread::function(0x10), 0x10);
     }

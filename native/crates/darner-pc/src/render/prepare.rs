@@ -137,6 +137,9 @@ pub(crate) const ANEW: &str = "DARNER_PC_RENDER_AGAIN";
 
 /// Does what [`ANEW`] says, once: the starts after this one have it no more. Nobody else is at the files yet.
 pub(crate) fn begins_again(places: &Places) {
+    if let Some(folder) = folder(places) {
+        driver::heal(&folder);
+    }
     let Ok(what) = std::env::var(ANEW) else { return };
     // SAFETY: the start's thread; nobody of ours reads the environment beside it yet.
     unsafe { std::env::remove_var(ANEW) };
@@ -611,7 +614,7 @@ pub fn compile_everything(places: &Places, threads: usize) -> Result<(), String>
 fn finished(device: &ID3D12Device, folder: Option<&Path>) -> Option<Finished> {
     let folder = folder?;
     // (It is opened when something is compiled.)
-    driver::wake(device).inspect_err(|why| tracing::warn!(why, "PC renderer: the driver's compiler")).ok()?;
+    driver::wake(device, None).inspect_err(|why| tracing::warn!(why, "PC renderer: the driver's compiler")).ok()?;
     let Some(place) = Place::among(&driver::files()) else {
         tracing::info!("PC renderer: neither Windows nor the driver keeps finished programs in a file that is known here");
         return None;

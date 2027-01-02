@@ -213,6 +213,11 @@ impl Store {
         })
     }
 
+    /// The folder it is in.
+    pub(super) fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     /// Puts what was kept for `key` into `out`, and says how many bytes it has.
     pub(super) fn get(&self, key: &Key, name: &str, out: &mut [u8], room: &mut Vec<u8>) -> Option<usize> {
         let place = *self.known.read().unwrap_or_else(|e| e.into_inner()).get(key)?;

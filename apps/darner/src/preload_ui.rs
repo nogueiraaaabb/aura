@@ -441,6 +441,49 @@ pub(crate) fn show(mut command: Command, look: &'static Look) -> Outcome {
     }
 }
 
+/// The same without a window, and with everything else on the PC before it: for whoever has the work done while they do something else. `tell` gets how
+/// far it is, some times a second, and says whether to go on.
+pub(crate) fn unseen(mut command: Command, mut tell: impl FnMut([u64; 4]) -> bool) -> Outcome {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    const IDLE_PRIORITY_CLASS: u32 = 0x40;
+    *lock(&WHY) = None;
+    *lock(&PROGRESS) = Progress::NEW;
+    command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS);
+    let mut child = match command.spawn() {
+        Ok(child) => child,
+        Err(e) => return Outcome::Finished(Err(e)),
+    };
+    let reader = child.stdout.take().map(|out| {
+        std::thread::spawn(move || {
+            read_lines(out, None, |line| {
+                let _ = writeln!(std::io::stdout(), "{line}");
+                note(line, &mut lock(&PROGRESS));
+            })
+        })
+    });
+    let outcome = loop {
+        match child.try_wait() {
+            Ok(None) => {}
+            Ok(Some(status)) => break Outcome::Finished(Ok(status)),
+            Err(e) => break Outcome::Finished(Err(e)),
+        }
+        let p = progress();
+        let (made, of) = p.named.and_then(|n| n.pipelines).unwrap_or((0, 0));
+        if !tell([p.done, p.total, made, of]) {
+            // (What it started ends with it: it looks after this process.)
+            let _ = child.kill();
+            let _ = child.wait();
+            break Outcome::Quit;
+        }
+        std::thread::sleep(Duration::from_millis(300));
+    };
+    if let Some(reader) = reader {
+        let _ = reader.join();
+    }
+    outcome
+}
+
 mod window {
     use super::{CHOICE, ENDED, HOVER, Ordering, Progress, START_WHEN_DONE, lines, look, progress, stays_open};
     use std::time::Instant;

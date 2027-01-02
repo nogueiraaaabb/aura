@@ -333,7 +333,11 @@ fn what_rays_would_find_is_estimated() {
     let even = unpacked(room.shows(KEPT).0);
     assert!(even.iter().zip([0.3, 0.294, 0.282]).all(|(a, b)| (a - b).abs() < 0.002), "{even:?}");
     // The estimate in reflections; the depth is not of twice the size here, so it is that of the light around.
+    // (With the light by probes glass has a program of its own, which shows nothing where there is no layer of glass, as here.)
     choose(Wanted { reflections: 1.0, ..USUAL });
+    room.run(2, 1);
+    assert_eq!(room.shows(REFLECTED).1, [0.0; 3]);
+    choose(Wanted { reflections: 1.0, probes: false, ..USUAL });
     room.run(2, 1);
     let seen = room.shows(REFLECTED).1;
     assert!(seen[0] > 0.5 && seen[0] < 2.1 && (seen[0] / seen[1] - 2.0).abs() < 0.1, "{seen:?}");

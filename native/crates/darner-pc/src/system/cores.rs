@@ -140,6 +140,28 @@ pub(crate) fn anywhere() {
     }
 }
 
+/// The corner of the processor for what nobody waits for: its last two processors, one core where each has two threads, one that saves power where there
+/// are such. Nothing where there are fewer than eight.
+fn last_two(all: &[One]) -> Vec<u32> {
+    let mut all = all.to_vec();
+    all.sort_by_key(|one| (one.group, one.number));
+    if all.len() < 8 { Vec::new() } else { all[all.len() - 2..].iter().map(|one| one.id).collect() }
+}
+
+/// Keeps a thread to that corner. (A wish as well: Windows still lets it go elsewhere when it has to.) `thread`: a handle that may set limited information.
+pub(crate) fn into_the_corner(thread: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    static CORNER: OnceLock<Vec<u32>> = OnceLock::new();
+    let corner = CORNER.get_or_init(|| if crate::panels::on_wine() { Vec::new() } else { last_two(&processors()) });
+    // SAFETY: a wish for the caller's thread, with names Windows gave.
+    !corner.is_empty() && unsafe { SetThreadSelectedCpuSets(thread, corner.as_ptr(), corner.len() as u32) } != 0
+}
+
+/// Lets a thread out of that corner again. `thread`: as there.
+pub(crate) fn out_of_the_corner(thread: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    // SAFETY: no wish any more for the caller's thread.
+    unsafe { SetThreadSelectedCpuSets(thread, std::ptr::null(), 0) != 0 }
+}
+
 #[cfg(test)]
 mod tests {
     use windows_sys::Win32::System::Threading::GetProcessDefaultCpuSets;
@@ -180,6 +202,13 @@ mod tests {
         let (mut all, caches) = made(8, 2, &[32]);
         all.extend((16..18).map(|n| One { id: 256 + n, group: 0, number: n as u8, core: n as u8, cache: 16 }));
         assert!(best(&all, &caches).is_none() && best(&[], &[]).is_none());
+    }
+
+    #[test]
+    fn the_corner_is_the_last_two_of_enough() {
+        let corner = |cores, threads| last_two(&made(cores, threads, &[32]).0);
+        assert_eq!((corner(8, 2), corner(8, 1), corner(4, 2)), (vec![270, 271], vec![262, 263], vec![262, 263]));
+        assert!(corner(6, 1).is_empty() && corner(2, 2).is_empty());
     }
 
     #[test]

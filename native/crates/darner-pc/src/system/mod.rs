@@ -1,5 +1,6 @@
 //! The game's side of the system: what it asked of the console, asked of Windows (docs/PC_SYSTEM.md).
 mod absent;
+mod again;
 mod aim;
 mod alone;
 pub mod census;
@@ -18,6 +19,7 @@ mod movies;
 mod network;
 pub(crate) mod pieces;
 pub mod program;
+mod places;
 mod reads;
 mod saves;
 pub(crate) mod screens;
@@ -104,7 +106,7 @@ pub(crate) fn iconed(window: windows_sys::Win32::Foundation::HWND) {
 
 /// Where the game's program is mapped.
 static BASE: AtomicUsize = AtomicUsize::new(0);
-fn base() -> usize {
+pub(crate) fn base() -> usize {
     BASE.load(Relaxed)
 }
 
@@ -234,7 +236,7 @@ pub(crate) fn frame() {
 /// How the game's memory stands, for the log; nothing if it is not ours.
 pub(crate) fn line() -> Option<String> {
     let trap = heap_check::line().or_else(heap_watch::line).map_or_else(String::new, |trap| format!("; {trap}"));
-    (base() != 0).then(|| format!("system: {}; {}; {}{trap}", streamed::line(), reads::line(), memory::line()))
+    (base() != 0).then(|| format!("system: {}; {}; {}; {}{trap}", streamed::line(), crate::engine::hold::line(), reads::line(), memory::line()))
 }
 
 static SAYS: OnceLock<fn() -> String> = OnceLock::new();

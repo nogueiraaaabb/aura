@@ -406,3 +406,6 @@ fn the_library_leaves_a_cars_shadow_under_it() {
     let complaints = gpu.complaints();
     assert!(complaints.is_empty(), "{}", complaints.join(" | "));
 }
+
+#[path = "drive_tests.rs"]
+mod drive;

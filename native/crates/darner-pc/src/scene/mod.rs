@@ -85,6 +85,10 @@ enum Step {
     Freeze(bool),
     Empty(bool),
     HidePlayer(bool),
+    /// The player walks: how far the stick is held forward and to the right, of 1.
+    Walk([f32; 2]),
+    /// Pictures of so many frames one behind the other, while the scene goes on: `NAME.00.png` and so on.
+    Burst(String, usize),
     /// Pictures are taken from there; none: from the title's camera, as after every `go`.
     Camera(Option<Pose>),
     /// A key is pressed so many times, as if the player did (for our panels, which keep it from the title once they are open).
@@ -270,6 +274,13 @@ fn step(words: &[&str]) -> Result<Step, String> {
             }
             Ok(Step::Shot(name.into()))
         }
+        "burst" => match rest {
+            [name, count] if word_name(name) => match count.parse() {
+                Ok(n @ 1..=60) => Ok(Step::Burst((*name).into(), n)),
+                _ => Err(format!("burst {count}: want 1 to 60 frames")),
+            },
+            _ => Err("`burst` takes NAME FRAMES".into()),
+        },
         "freeze" => match rest {
             [] | ["on"] => Ok(Step::Freeze(true)),
             ["off"] => Ok(Step::Freeze(false)),
@@ -279,6 +290,17 @@ fn step(words: &[&str]) -> Result<Step, String> {
             ["hide"] => Ok(Step::HidePlayer(true)),
             ["show"] => Ok(Step::HidePlayer(false)),
             _ => Err("`player` takes hide or show".into()),
+        },
+        "walk" => match rest {
+            ["off"] => Ok(Step::Walk([0.0; 2])),
+            [forward, side] => {
+                let stick = [number(forward, "forward")?, number(side, "side")?];
+                if stick.iter().any(|v| !(-1.0..=1.0).contains(v)) {
+                    return Err("walk: want -1 to 1".into());
+                }
+                Ok(Step::Walk(stick))
+            }
+            _ => Err("`walk` takes FORWARD SIDE, or off".into()),
         },
         "camera" => match rest {
             ["off"] => Ok(Step::Camera(None)),
@@ -377,6 +399,8 @@ fn parse(text: &str) -> Result<Vec<Step>, String> {
 /// is written.
 trait Pictures: Send {
     fn ask(&mut self, path: &Path);
+    /// Nobody waits for these.
+    fn row(&mut self, _paths: &[PathBuf]) {}
     /// `None` while the picture is not written; then how it went, once.
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>>;
 }
@@ -388,6 +412,10 @@ impl Pictures for Screen {
     fn ask(&mut self, path: &Path) {
         let frame = crate::render::pictures::want(path);
         tracing::info!("scene: the picture will be of frame {frame}");
+    }
+
+    fn row(&mut self, paths: &[PathBuf]) {
+        crate::render::pictures::want_row(paths);
     }
 
     fn answer(&mut self, path: &Path) -> Option<Result<(), String>> {
@@ -605,6 +633,12 @@ impl Scene {
                         Step::HidePlayer(on) => {
                             self.hold.set_hidden(on);
                             tracing::info!("scene: player hidden {on}, {}", stamp(frame));
+                        }
+                        Step::Walk(stick) => self.hold.set_walk(stick),
+                        Step::Burst(name, count) => {
+                            tracing::info!("scene: burst {name}, {count} frames, {}", stamp(frame));
+                            let paths: Vec<_> = (0..count).map(|i| self.shots.join(format!("{name}.{i:02}.png"))).collect();
+                            self.pictures.row(&paths);
                         }
                         Step::Empty(on) => {
                             self.hold.set_empty(on);
@@ -1072,6 +1106,8 @@ mod tests {
         assert_eq!(latest(&[50.0, 20.0, 30.0, 10.0], 45.0), [30.0, 10.0]);
         assert_eq!((latest(&[], 10.0), latest(&[5.0], 10.0)), (vec![], vec![5.0]));
         assert_eq!(parse("measure city 10").unwrap(), [Step::Measure("city".into(), 10_000)]);
+        assert_eq!(parse("burst b 3"), Ok(vec![Step::Burst("b".into(), 3)]));
+        assert!(parse("burst b").is_err() && parse("burst b 0").is_err() && parse("burst b 61").is_err());
         assert!(parse("measure city").is_err() && parse("measure city 600").is_err() && parse("decide").is_err());
         assert_eq!(run("wait 1\nmeasure a 2\nclock 6:00", 1, false).0, End::Done);
     }

@@ -235,6 +235,7 @@ extern "system" fn wait(_device: usize, this: *mut Stream) -> u64 {
     }
     // SAFETY: as above.
     let stream = unsafe { stream(this) };
+    reads::hurry(&stream.left);
     stream.left.wait();
     stream.reset();
     stream.handed_in = false;

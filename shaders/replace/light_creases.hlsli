@@ -8,6 +8,14 @@
 // creases (`raise` in estimate.hlsl), but with the rays of the probes answered it does not run. So the shade is taken here, of this frame's light before it goes into that of
 // the frames before: taken of what was mixed, it would be taken again each frame.
 
+/// The turn of the looks round pixel `pix`, from 0 to 1. Another one each frame, so that the frames before
+/// even it out: with the same one for good the looks stood as a grain on floors and low walls.
+static float looks_frame = 0.0f;
+float looks_turn(int2 pix)
+{
+    return frac(52.9829189f * frac(dot(float2(pix), float2(0.06711056f, 0.00583715f))) + looks_frame);
+}
+
 /// How far what stands in the light may be off (metres), how much it takes, and the least that stays.
 // (With a metre a person left his outline on the wall behind him, which the frames before kept for a while: a shadow that followed him.)
 static const float CREASE_REACH = 0.4f;
@@ -23,7 +31,7 @@ float light_open(int2 pix, int2 last, float3 N, float3 pos, float z, float3 ray,
     {
         return 1.0f;
     }
-    const float turn = 6.2831853f * frac(52.9829189f * frac(dot(float2(pix), float2(0.06711056f, 0.00583715f))));
+    const float turn = 6.2831853f * looks_turn(pix);
     // (Out of the surface, towards the eye.)
     N = dot(N, pos) > 0.0f ? -N : N;
     float taken = 0.0f;
@@ -48,6 +56,64 @@ float light_open(int2 pix, int2 last, float3 N, float3 pos, float z, float3 ray,
         taken += depth == 0.0f ? 0.0f : max(over, 0.0f) * saturate(1.0f - far / (CREASE_REACH * CREASE_REACH)) * smoothstep(0.2f, 0.6f, aside);
     }
     return max(1.0f - CREASE_TAKES * taken / (float)CREASE_LOOKS, CREASE_LEAVES);
+}
+
+/// How far (metres) what stands on the ground keeps the light from it, how much of it, and the least that stays.
+static const float GROUND_REACH = 0.8f;
+static const float GROUND_TAKES = 13.0f;
+static const float GROUND_LEAVES = 0.12f;
+static const uint GROUND_LOOKS = 16u;
+/// So many more where one of them, or of those of the pixels beside, found something: a look takes much, and where a foot has just been there are no frames before to
+/// even them out. His shade was a chequer behind each step.
+static const uint GROUND_MORE = 48u;
+
+/// The share of the light that comes to a piece of ground past who stands on it. `light_open` leaves out what stands loose before a surface, as it must for
+/// the wall behind a person; on the ground that is his own feet and the car, which looked cut out and stuck on. Here the looks go through the air over the ground, in metres
+/// of the world, and only what faces up is asked, so no wall gets an outline.
+float light_grounded(int2 pix, int2 last, float3 N, float3 pos, float z, float3 ray, float3 right, float3 down, float2 toDepth)
+{
+    const float up = z > 80.0f || dot(N, pos) >= 0.0f ? 0.0f : smoothstep(0.6f, 0.85f, N.z);
+    float3 ahead = normalize(cross(right, down));
+    ahead = dot(ahead, ray) < 0.0f ? -ahead : ahead;
+    const float along = dot(ahead, ray);
+    const float2 per = 1.0f / float2(dot(right, right), dot(down, down));
+    const float turn = looks_turn(pix);
+    float taken = 0.0f, all = 1e-3f;
+    [loop]
+    for (uint more = 0u; more < 2u; ++more)
+    {
+        // (All four of a quad ask, whatever they are.)
+        const float found_here = up > 0.0f ? taken : 0.0f;
+        const float beside = found_here + QuadReadAcrossX(found_here) + QuadReadAcrossY(found_here) + QuadReadAcrossDiagonal(found_here);
+        const uint count = up <= 0.0f || (more == 1u && beside <= 0.0f) ? 0u : more == 0u ? GROUND_LOOKS : GROUND_MORE;
+        const uint first = more == 0u ? 0u : GROUND_LOOKS;
+        [loop]
+        for (uint i = first; i < first + count; ++i)
+        {
+            const float part = ((float)(i - first) + turn) / (float)count;
+            float2 to;
+            sincos(6.2831853f * frac((float)i * 0.61803399f + turn), to.y, to.x);
+            const float rise = 0.15f + 0.95f * frac((float)i * 0.38196601f + 0.5f * turn);
+            const float3 at = pos + float3(0.0f, 0.0f, 0.015f) + normalize(float3(to, rise)) * (GROUND_REACH * (0.04f + 0.96f * part * part));
+            const float there = dot(at, ahead) / along;
+            const float3 off = at / max(there, 1e-3f) - ray;
+            const int2 texel = pix + int2(round(float2(dot(off, right), dot(off, down)) * per));
+            if (there < 0.1f || any(texel < 0) || any(texel > last))
+            {
+                continue;
+            }
+            const float weight = 1.0f - 0.5f * part;
+            all += weight;
+            const float depth = depthTex.Load(int3(texel, 0)).x;
+            const float away = toDepth.x / ((toDepth.y + 1.0f) - depth);
+            const float2 moved = float2(texel - pix);
+            const float3 found = away * (ray + moved.x * right + moved.y * down) - pos;
+            // (Before this place of the air as seen from the eye, over the ground, and not far before all of it.)
+            const bool hides = depth != 0.0f && there - away > 0.01f + 0.002f * z && found.z > 0.02f + 0.002f * z;
+            taken += hides ? weight * saturate(1.5f - dot(found, found) / (GROUND_REACH * GROUND_REACH)) : 0.0f;
+        }
+    }
+    return lerp(1.0f, max(exp(-GROUND_TAKES * taken / all), GROUND_LEAVES), up);
 }
 
 /// How far the light of the frames before may be off this frame's round the point: a share of it, and so many times what its mean may be off by chance.
@@ -104,7 +170,39 @@ float3 light_follows(int2 pix, int2 last, uint kind, float3 N, float3 pos, float
     float3 mean = sum.xyz / sum.w;
     const float3 chance = sqrt(max(squares / sum.w - mean * mean, 0.0f) / sum.w);
     const float3 room = FOLLOWS_CHANCE * chance + FOLLOWS_SHARE * mean + 1e-4f;
-    return clamp(was, light_pressed(light_released(max(mean - room, 0.0f)) * open), light_pressed(light_released(mean + room) * open));
+    // (`open` is of a few looks, others each frame: what it may be off by is room as well.)
+    const float2 looks = float2(max(open - 0.5f * (1.0f - open), 0.0f), min(open + 0.5f * (1.0f - open), 1.0f));
+    return clamp(was, light_pressed(light_released(max(mean - room, 0.0f)) * looks.x), light_pressed(light_released(mean + room) * looks.y));
+}
+
+/// What a surface that is no mirror reflects, evened out by the pixels round it on the same plane: each has one ray, and one that found a window stood as a white
+/// speck on the floor under a sofa. (Pressed: a speck counts as a bright one, not as a hundred.)
+float3 gloss_calm(int2 pix, int2 last, float3 N, float3 pos, float z, float3 ray, float3 right, float3 down, float2 toDepth, float3 own, float exposure, float rough)
+{
+    const float even = 0.85f * smoothstep(0.1f, 0.3f, rough);
+    if (even <= 0.0f)
+    {
+        return own;
+    }
+    const float turn = 6.2831853f * looks_turn(pix);
+    float4 sum = 0.0f;
+    [loop]
+    for (uint i = 0u; i < 12u; ++i)
+    {
+        float2 to;
+        sincos((float)i * 2.399963f + turn, to.y, to.x);
+        const int2 off = int2(round(to * (1.0f + 6.0f * sqrt(((float)i + 0.5f) / 12.0f))));
+        const int2 at = pix + off;
+        if (any(at < 0) || any(at > last))
+        {
+            continue;
+        }
+        const float depth = depthTex.Load(int3(at, 0)).x;
+        const float3 there = (toDepth.x / ((toDepth.y + 1.0f) - depth)) * (ray + (float)off.x * right + (float)off.y * down);
+        const float w = depth == 0.0f ? 0.0f : 1.0f - saturate(50.0f / max(z, 1e-5f) * abs(dot(N, there - pos)));
+        sum += w * float4(light_pressed(max(curSpecTex.Load(int3(at, 0)).xyz * exposure, 0.0f)), 1.0f);
+    }
+    return sum.w < 3.0f ? own : light_released(lerp(light_pressed(own), sum.xyz / sum.w, even));
 }
 
 #endif

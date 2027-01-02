@@ -295,6 +295,14 @@ static const float MOVES = 0.2;
 // Nearer than this (metres), and no wider than so many cells to either side, something may stand alone.
 static const float ALONE = 8.0;
 static const int ALONE_CELLS = 26;
+// What is known in a direction is still seen there if something is as far off, but for so many powers of two.
+static const float KEEPS = 0.3;
+// The share of the sky's light that shade in the open keeps.
+static const float OPEN_SHADE = 0.65;
+// With less sky than this over the eye there is a roof.
+static const float ROOFED = 0.08;
+// Whether what is not looked at is forgotten (`surround`), by what is kept of the frame before.
+bool forgets(float4 kept) { return kept.w > 0.3 && kept.y <= ROOFED; }
 // How far off the middle of a cell is, as 1/z.
 float middle_of(int2 cell) { return cells[DEPTHS + (uint(cell.y) * CX + uint(cell.x)) * 75 + 37].y; }
 [RootSignature(RS)]
@@ -318,8 +326,10 @@ void remember(uint3 at : SV_DispatchThreadID) {
     }
     float sure = was.w * exp2(-moved / clamp(0.5 * off, 1.0, 50.0));
     // (Another place altogether.)
-    if (moved > 20.0 || !all(isfinite(was)) || !isfinite(off)) { sure = 0.0; was = 0.0; off = 0.0; }
+    // (Or the same, whose walls stood there only later: see `surround`.)
+    if (moved > 20.0 || forgets(cells[FAR_OFF + OLDER]) || !all(isfinite(was)) || !isfinite(off)) { sure = 0.0; was = 0.0; off = 0.0; }
     float3 v = to_view(way);
+    float2 looks = 0.0;
     float2 ndc = v.xy / max(v.z, 1e-3) / half_of(float2(16.0, 9.0));
     if (v.z > 0.05 && all(abs(ndc) < 0.97)) {
         float2 on = (ndc * float2(0.5, -0.5) + 0.5) * float2(CX, CY);
@@ -340,6 +350,19 @@ void remember(uint3 at : SV_DispatchThreadID) {
                 near = middle_of(c);
             }
         }
+        // A direction holds several cells: a window's frame and the street behind it. By one spot of them it went from one to the other as the camera
+        // moved, and with it the light of all that stands behind the window. As long as what is known there is still seen in it, it stays that.
+        if (sure > 0.3 && off > 0.0 && abs(log2(near * v.z * off)) > KEEPS) {
+            float nearest_to = KEEPS;
+            int2 still = c;
+            for (int y0 = -2; y0 <= 2; y0++) for (int x0 = -2; x0 <= 2; x0++) {
+                int2 q0 = c + int2(x0, y0);
+                if (any(q0 < 0) || q0.x >= CX || q0.y >= CY) continue;
+                float apart = abs(log2(max(middle_of(q0) * v.z * off, 1e-6)));
+                if (apart < nearest_to) { nearest_to = apart; still = q0; }
+            }
+            if (nearest_to < KEEPS) { c = still; near = middle_of(c); }
+        }
         float4 sum = 0.0;
         float count = 1e-3;
         for (int y = -2; y <= 2; y++) for (int x = -2; x <= 2; x++) {
@@ -353,6 +376,8 @@ void remember(uint3 at : SV_DispatchThreadID) {
         }
         sum /= count;
         sum.w = min(1.0 / max(near * v.z, 1e-6), 1000.0);
+        // (Seen, and whether something near stands where the sky was.)
+        looks = float2(1.0, was.w > 0.3 && off > 300.0 && sum.w < 60.0 ? 1.0 : 0.0);
         // (The less is known, the more the new counts.)
         float rate = lerp(1.0, FOLLOWS, sure);
         was.rgb = lerp(was.rgb, sum.rgb, rate);
@@ -366,17 +391,19 @@ void remember(uint3 at : SV_DispatchThreadID) {
             int2 q = int2(at.x % SIDES, at.x / SIDES);
             float4 beside = 0.0;
             float count = 0.0;
+            bool open = cells[FAR_OFF + OLDER].y > ROOFED;
             for (int k = 0; k < 4; k++) {
                 uint i = element(q + int2(k == 0 ? -1 : k == 1 ? 1 : 0, k == 2 ? -1 : k == 3 ? 1 : 0));
                 float far = cells[FAR_OFF + i].x;
-                if (far > 0.0) { beside += float4(cells[SENT + i].rgb, far); count += 1.0; }
+                if (far > 0.0) { beside += float4(cells[SENT + i].rgb, open ? far : log2(far)); count += 1.0; }
             }
-            if (count > 0.0) { beside /= count; was.rgb = lerp(beside.rgb, cells[WHOLE].rgb, 0.03); off = beside.w; }
+            // (In a room how far by its powers: one window beside three walls is no sky.)
+            if (count > 0.0) { beside /= count; was.rgb = lerp(beside.rgb, cells[WHOLE].rgb, 0.03); off = open ? beside.w : exp2(beside.w); }
             sure = 0.0;
         }
     }
     cells[SENT + at.x] = float4(was.rgb, sure);
-    cells[FAR_OFF + at.x] = float4(off, 0.0, 0.0, 0.0);
+    cells[FAR_OFF + at.x] = float4(off, 0.0, looks);
 }
 // All that for the next frame, which may look at it from elsewhere.
 [RootSignature(RS)]
@@ -385,7 +412,29 @@ void surround(uint3 at : SV_DispatchThreadID) {
     if (!has_view() || cells[CELLS].a == 0.0 || at.x >= SIDES * SIDES) return;
     if (at.x == 0 && (cells[WAS_AT].w == 0.0 || length(cells[VIEW + 3].xyz - cells[WAS_AT].xyz) > MOVES)) cells[WAS_AT] = float4(cells[VIEW + 3].xyz, 1.0);
     cells[SENT + OLDER + at.x] = cells[SENT + at.x];
-    cells[FAR_OFF + OLDER + at.x] = cells[FAR_OFF + at.x];
+    float4 off = cells[FAR_OFF + at.x];
+    if (at.x == 0) {
+        // Whether the eye is in the open: the share of sky in what is known over it, slowly followed. A room has its windows at the side.
+        // (Known, not seen now: the shade of a street was lighter whenever one looked at the ground.)
+        // Who goes into a house, or comes to a place that is still being loaded, remembers the sky where there is a roof, and it shone through that: floors were
+        // white until one had looked everywhere. Where much of what is looked at was sky and is a wall, what is not looked at is forgotten as well, if no sky is
+        // seen over it.
+        float4 kept = cells[FAR_OFF + OLDER];
+        if (!all(isfinite(kept))) kept = 0.0;
+        float2 over = 0.0, now = float2(1e-3, 0.0);
+        for (uint i = 0; i < SIDES * SIDES; i++) {
+            float4 one = cells[FAR_OFF + i];
+            // (Only what is overhead: a car that goes by is no roof.)
+            if (unfold((float2(i % SIDES, i / SIDES) + 0.5) / SIDES * 2.0 - 1.0).z <= 0.25) continue;
+            now += one.zw;
+            if (kept.w > 0.3 ? one.z > 0.0 : cells[SENT + i].w > 0.05) over += float2(one.x > 300.0 ? 1.0 : 0.0, 1.0);
+        }
+        off.w = forgets(kept) ? 0.0 : min(0.98 * kept.w, 1.0) + now.y / now.x;
+        off.y = over.y >= 4.0 ? lerp(kept.y, over.x / over.y, 0.06) : kept.y * (kept.w > 0.3 ? 0.96 : 1.0);
+        cells[FAR_OFF] = off;
+    }
+    if (at.x != 0) off.yzw = 0.0;
+    cells[FAR_OFF + OLDER + at.x] = off;
 }
 
 // The camera of the picture whose light is resolved, before all else, or that there is none to go by.
@@ -622,6 +671,94 @@ void reflect_light(uint3 at : SV_DispatchThreadID) {
     reflected[at.xy] = lerp(lerp(found, was, other), open, sky);
 }
 
+// The layer of glass, two words a point: how it faces in 24 bits (0: no glass here), and its depth as a float.
+Texture2D<uint2> panes : register(t0);
+// What a ray had already is no brighter than so many times the light known to be in its direction: on dirt it was the open sky's, under any roof, and shone.
+static const float PANE_MOST = 2.0;
+// Dirt is no mirror: it has this much of the light known there, in that light's own colour.
+static const float DULL_PANE = 0.25;
+static const float PANE_WIDE = 0.06;
+// Under a roof a pane shows no more than so many times the light of the room: a glass table mirrored the sky of the window, and was white.
+static const float PANE_ROOM = 0.5;
+static const float MIRROR_ROOM = 4.0;
+// The same image for the rays glass mirrors, whose points are in a layer of their own: the light of what was seen where they go, nothing where there is no
+// glass, and what a ray had already stays, but for its brightness. `level` is the share.
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void reflect_glass(uint3 at : SV_DispatchThreadID) {
+    uint w, h;
+    reflected.GetDimensions(w, h);
+    if (at.x >= w || at.y >= h) return;
+    float2 size = float2(width, height);
+    int2 p = min(int2((float2(at.xy) + 0.5) * size / float2(w, h)), int2(size) - 1);
+    uint2 pane = panes.Load(int3(p, 0));
+    float d = asfloat(pane.y);
+    if ((pane.x & 0xffffff) == 0 || !(d > 0.0) || !has_view()) {
+        reflected[at.xy] = 0.0;
+        return;
+    }
+    bool had = (has & 2) && rays.Load(int3(at.xy, 0)) >> 30 == 1;
+    float z = min(near_of() / d, 1000.0);
+    float3 c = float3(((float2(p) + 0.5) / size * 2.0 - 1.0) * float2(1.0, -1.0) * half_of(size) * z, z);
+    float3 v = normalize(c), n = to_view(oct24(pane.x));
+    float3 found = cells[CELLS].rgb;
+    float sky = 0.0;
+    if (cells[WAS_AT].w > 0.0) {
+        // Four looks close together: what is remembered is coarse, and by one the sky ended in the pane like torn paper.
+        float3 ray = reflect(v, n), side = normalize(cross(ray, abs(ray.y) < 0.9 ? float3(0, 1, 0) : float3(1, 0, 0))), over = cross(ray, side), room = found;
+        found = 0.0;
+        for (int k = 0; k < 4; k++) {
+            float t = 0.15 + 0.05 * z, away;
+            float3 look = normalize(ray + PANE_WIDE * ((k & 1 ? 1.0 : -1.0) * side + (k & 2 ? 1.0 : -1.0) * over));
+            float4 sent = along_ray(to_world(c), to_world(look), t, away);
+            found += 0.25 * lerp(room, sent.rgb, saturate(sent.w));
+            // (Past all that was seen there is the sky, and the program has that as it is.)
+            sky += 0.25 * smoothstep(300.0, 900.0, away);
+        }
+    }
+    float3 was = reflected[at.xy];
+    was = any(isnan(was)) || any(isinf(was)) ? 0.0 : max(was, 0.0);
+    found = any(isnan(found)) || any(isinf(found)) ? 0.0 : max(found, 0.0);
+    if (had) was *= min(1.0, PANE_MOST * dot(found, LUMA) / max(dot(was, LUMA), 1e-6));
+    float dull = smoothstep(0.2, 0.6, float(pane.x >> 24 & 31) / 31.0);
+    float3 shown = lerp(had ? was : lerp(found * level, was, sky), found * DULL_PANE, dull);
+    float roofed = cells[WAS_AT].w > 0.0 ? 1.0 - smoothstep(0.05, 0.3, cells[FAR_OFF + OLDER].y) : 0.0;
+    reflected[at.xy] = shown * lerp(1.0, min(1.0, PANE_ROOM * dot(cells[CELLS].rgb, LUMA) / max(dot(shown, LUMA), 1e-6)), roofed);
+}
+
+// How smooth a surface is, and in the other three how it faces, as the engine draws them.
+Texture2D<float4> facing : register(t1);
+// As smooth as the second a surface is a mirror; from the first on it begins to be one.
+static const float2 SMOOTH = float2(0.8, 0.92);
+// The same image for all that is solid where nothing is built for rays: a mirror shows the light of what was seen where its rays go, and all else
+// nothing, as before. (With this light on everything rooms got darker, for the eye went by the shine.) `level` is the share.
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void reflect_mirror(uint3 at : SV_DispatchThreadID) {
+    uint w, h;
+    reflected.GetDimensions(w, h);
+    if (at.x >= w || at.y >= h) return;
+    reflected[at.xy] = 0.0;
+    float2 size = float2(width, height);
+    int2 p = min(int2((float2(at.xy) + 0.5) * size / float2(w, h)), int2(size) - 1);
+    float4 own = facing.Load(int3(p, 0));
+    float share = level * smoothstep(SMOOTH.x, SMOOTH.y, own.r);
+    if (share <= 0.0 || !has_view() || cells[CELLS].a == 0.0 || cells[WAS_AT].w == 0.0) return;
+    float3 c = seen(p, size);
+    if (c.z >= 999.0) return;
+    uint3 b = uint3(round(own.gba * 255.0));
+    float3 v = normalize(c), n = to_view(oct24(b.x | b.y << 8 | b.z << 16));
+    if (dot(n, v) >= 0.0) return;
+    float t = 0.15 + 0.05 * c.z, away;
+    float4 sent = along_ray(to_world(c), to_world(reflect(v, n)), t, away);
+    float3 room = cells[CELLS].rgb, found = lerp(room, sent.rgb, saturate(sent.w));
+    found = any(isnan(found)) || any(isinf(found)) ? 0.0 : max(found, 0.0);
+    // (A window in a mirror is brighter than the room, but no lamp.)
+    float roofed = 1.0 - smoothstep(0.05, 0.3, cells[FAR_OFF + OLDER].y);
+    found *= lerp(1.0, min(1.0, MIRROR_ROOM * dot(room, LUMA) / max(dot(found, LUMA), 1e-6)), roofed);
+    reflected[at.xy] = found * share;
+}
+
 // The same image where the scene's depth was not among the program's tables
 // (no point, no normal, so no reflected direction): each texel takes the
 // light the points around the surface seen there hold, whatever its
@@ -845,12 +982,71 @@ void answer(uint3 at : SV_DispatchThreadID) {
     float3 from = (ndc.x * half_x * right - ndc.y * half_y * up - back) * asfloat(of.y) + eye - cells[VIEW + 3].xyz;
     float t = 0.05 + 0.02 * asfloat(of.y), away;
     float4 sent = along_ray(from, even_way(ray_words.Load(ray * 4)), t, away);
-    // Where nobody has looked it is as beside that, but no window or lamp: half of it, and no more than of the light around.
-    float3 guess = 0.5 * min(sent.rgb, cells[CELLS].rgb);
+    float open = smoothstep(0.05, 0.3, cells[FAR_OFF + OLDER].y);
+    // Where nobody has looked it is as beside that, but no window or lamp: half of it, and no more than of the light around. (Under a roof more of it: what
+    // lights who stands before a window is behind the eye, and he was black in a car park.)
+    float3 guess = lerp(0.7, 0.5, open) * min(sent.rgb, cells[CELLS].rgb);
     float known = saturate(sent.w * 4.0);
     float3 found = lerp(guess, sent.rgb, known) * level;
     if (!all(isfinite(found))) return;
     // (Past all that was seen there is the sky, which the engine's program has. Where nobody has looked, if there is some of it beside that.)
     float sky = smoothstep(lerp(50.0, 300.0, known), lerp(300.0, 900.0, known), away);
-    ray_light.Store(ray * 4, pack(lerp(found, unpack(ray_light.Load(ray * 4)), sky)));
+    // In the open the shade of a house has less of it than the engine gives, which does not know what else stands around.
+    float3 given = unpack(ray_light.Load(ray * 4)) * lerp(1.0, OPEN_SHADE, open);
+    ray_light.Store(ray * 4, pack(lerp(found, given, sky)));
+}
+
+// The pause screen's page of the two leads (src/render/studio.rs): a studio's light by the way each surface faces, as strong as the backdrop asks
+// for. From AURA 1.1.6. Behind all else in `cells`: the backdrop's light with its luminance, and the way to the camera.
+#define BACKDROP (SENT + 4 * SIDES * SIDES)
+Texture2D<float4> surfaces : register(t1);
+uint facing_bits(uint2 p) {
+    uint3 b = uint3(surfaces.Load(int3(p, 0)).gba * 255.0 + 0.5);
+    return b.x | b.y << 8 | b.z << 16;
+}
+float3 cells_mean(uint2 a, uint2 b) {
+    float3 sum = 0.0;
+    for (uint y = a.y; y < b.y; y++) for (uint x = a.x; x < b.x; x++) sum += max(cells[y * CX + x].rgb, 0.0);
+    sum /= float((b.x - a.x) * (b.y - a.y));
+    return all(isfinite(sum)) ? sum : 0.0;
+}
+[RootSignature(RS)]
+[numthreads(1, 1, 1)]
+void studio_measure() {
+    // The darkest of four places at the picture's edges: a lead lit up before one or two of them does not light itself.
+    float3 at[4] = { cells_mean(uint2(0, 0), uint2(8, 10)), cells_mean(uint2(56, 0), uint2(64, 10)), cells_mean(uint2(0, 10), uint2(4, 26)), cells_mean(uint2(60, 10), uint2(64, 26)) };
+    float4 behind = 0.0;
+    for (uint i = 0; i < 4; i++) {
+        float l = dot(at[i], LUMA);
+        if (l > 0.0 && (behind.a <= 0.0 || l < behind.a)) behind = float4(at[i], l);
+    }
+    cells[BACKDROP] = behind;
+    // What is seen faces the camera, so the mean of it points there. (Level: both stand.)
+    float2 sum = 0.0;
+    for (uint y = 0; y < 36; y++) for (uint x = 0; x < 64; x++) {
+        uint bits = facing_bits(uint2((float2(x, y) + 0.5) / float2(64.0, 36.0) * float2(width, height)));
+        if (bits != 0) sum += oct24(bits).xy;
+    }
+    float4 was = cells[BACKDROP + 1];
+    if (length(sum) > 1.0) {
+        float2 to = normalize(sum);
+        // (Two that turn do not swing the lamps with them. `level` starts from nought on each visit.)
+        if (was.w > 0.0 && level >= 1.0 && dot(was.xy, to) > -0.9) to = normalize(lerp(was.xy, to, 0.05));
+        cells[BACKDROP + 1] = float4(to, 0.0, 1.0);
+    }
+}
+float lamp(float3 n, float3 way) { return saturate(dot(n, normalize(way)) * 0.8 + 0.2); }
+// A surface that sends back a third and faces the camera comes out about twice the backdrop.
+[RootSignature(RS)]
+[numthreads(8, 8, 1)]
+void studio_shine(uint3 id : SV_DispatchThreadID) {
+    if (any(id.xy >= uint2(width, height))) return;
+    float4 behind = cells[BACKDROP];
+    uint bits = facing_bits(id.xy);
+    float3 to = cells[BACKDROP + 1].w > 0.0 ? cells[BACKDROP + 1].xyz : float3(0.0, -1.0, 0.0);
+    float3 aside = float3(-to.y, to.x, 0.0), n = oct24(bits);
+    float3 tint = lerp(1.0, min(behind.rgb / max(behind.a, 1e-9), 3.0), 0.35);
+    float key = lamp(n, -0.35 * aside + float3(0.0, 0.0, 0.5) + 0.9 * to);
+    float fill = lamp(n, 0.7 * aside + float3(0.0, 0.0, 0.2) + 0.6 * to);
+    radiance[id.xy] = bits == 0 || behind.a <= 0.0 ? 0.0 : min(level * behind.a * (4.0 * key + (1.8 + 2.0 * fill) * tint), 60000.0);
 }

@@ -13,6 +13,7 @@ use super::super::dlssg::{self, For};
 use super::super::even::Even;
 use super::super::fsr::generated as fsrg;
 use super::super::generate::{self, Generator, Lie, Next, One, View};
+use super::super::mend::Mend;
 use super::super::mvfg;
 use super::super::warp;
 use super::*;
@@ -87,6 +88,8 @@ pub(super) struct Generated {
     feature: Option<Arc<Feature>>,
     refused: Option<Made>,
     failures: u32,
+    /// What mends the pictures; none inside: it is not to be had.
+    mend: Option<Option<Arc<Mutex<Mend>>>>,
     /// When the engine showed the frame before.
     shown: Option<Instant>,
     /// The camera of the frame before, if pictures can be made between it and the next.
@@ -111,6 +114,15 @@ impl Generated {
     /// The window's buffers and their queue are other ones from here on.
     pub(super) fn anew(&mut self) {
         (self.even, self.drawn) = (None, None);
+    }
+
+    /// What mends pictures like these. Lists that use it keep it.
+    pub(super) fn mends(&mut self, device: &ID3D12Device, of: For) -> Option<Arc<Mutex<Mend>>> {
+        if self.mend.as_ref().is_none_or(|m| m.as_ref().is_some_and(|m| !lock(m).is_of(of))) {
+            let made = Mend::new(device, of).map(|m| Arc::new(Mutex::new(m)));
+            self.mend = Some(made.inspect_err(|why| tracing::warn!("frame generation: pictures are shown as they are made: {why}")).ok());
+        }
+        self.mend.clone().flatten()
     }
 
     #[cfg(test)]
@@ -216,7 +228,7 @@ impl State {
         }
         if g.by.replace(who) != Some(who) {
             // (Lists that still use the other's have it.)
-            (g.feature, g.refused, g.earlier, g.failures) = (None, None, None, 0);
+            (g.feature, g.refused, g.earlier, g.failures, g.mend) = (None, None, None, 0, None);
             generate::refused(false);
         }
         if each != g.each {
@@ -224,7 +236,7 @@ impl State {
             g.earlier = None;
             if each == 0 {
                 // (Lists that still use them have them.)
-                (g.pictures, g.feature, g.refused) = (Vec::new(), None, None);
+                (g.pictures, g.feature, g.refused, g.mend) = (Vec::new(), None, None, None);
                 generate::refused(false);
                 generate::let_go();
             }
@@ -271,7 +283,7 @@ impl State {
         if earlier.is_none() && let Some(Some(even)) = &mut self.generated.even {
             even.anew();
         }
-        let Some((inputs, view)) = generate::take().filter(|_| !plain).and_then(|i| i.view.map(|view| (i, view))) else { return Ok(false) };
+        let Some((mut inputs, view)) = generate::take().filter(|_| !plain).and_then(|i| i.view.map(|view| (i, view))) else { return Ok(false) };
         let by = self.generated.by.unwrap_or(Generator::Dlss);
         let bright = of.format == DXGI_FORMAT_R16G16B16A16_FLOAT || of.bright && self.chain.as_ref().is_some_and(|c| c.white > 0.0);
         let made_for = Made {
@@ -324,6 +336,25 @@ impl State {
             self.warp.stands_aside();
             None
         };
+        // (NVIDIA's looks at the pictures itself for what the movements do not say.)
+        let mend = if by == Generator::Dlss { None } else { self.generated.mends(&self.device, made_for.of) };
+        let engines = inputs.copies.clone();
+        if let Some(mend) = mend.as_ref().filter(|_| !reset) {
+            match lock(mend).movements(&list, &pictures.real, &inputs) {
+                Ok(Some(vectors)) => inputs.copies = Arc::new(generate::Copies { depth: engines.depth.clone(), vectors, of: engines.of }),
+                Ok(None) => {}
+                Err(why) => note(&mut self.whys, format!("the movements of what stays: {why}")),
+            }
+        }
+        let mends = |list: &ID3D12GraphicsCommandList7, inputs: &generate::Inputs| {
+            if let Some(mend) = &mend {
+                let mut mend = lock(mend);
+                if !reset {
+                    mend.pictures(list, &pictures.real, inputs, &pictures.generated);
+                }
+                mend.keep(list, Some(&pictures.real));
+            }
+        };
         // (Its work runs behind the list, on textures as that leaves them: another list turns them back.)
         let mut left = false;
         let feature = match self.generated.feature.clone().filter(|f| f.of == made_for) {
@@ -335,6 +366,8 @@ impl State {
             let reads: Vec<_> = [&pictures.real, &inputs.copies.depth, &inputs.copies.vectors].into_iter().chain(field).collect();
             let writes: Vec<_> = pictures.generated.iter().collect();
             let before = earlier.as_ref();
+            // (FSR's own depth and movements are for what is mended here.)
+            let fsrs = before.filter(|_| mend.is_none());
             let earlier = before.unwrap_or(&view);
             let (picture, into, inputs, view) = (&pictures.real, &pictures.generated[..], &inputs, &view);
             // SAFETY: as above; the feature is kept with the list too.
@@ -357,12 +390,19 @@ impl State {
                     Library::Mvfg(feature) => mvfg::Work { feature, picture, into, inputs, reset }.record(&list),
                     Library::Fsr(feature) => {
                         let swap_chain = self.chain.as_ref().map_or(std::ptr::null_mut(), |c| c.swap.as_raw());
-                        feature.record(&list, &fsrg::Work { swap_chain, picture, into, inputs, view, earlier: before, milliseconds, reset, bright })
+                        feature.record(&list, &fsrg::Work { swap_chain, picture, into, inputs, view, earlier: fsrs, milliseconds, reset, bright })
                     }
                 }
             }
         });
+        let well = done.is_ok();
+        // (The mended movements are the textures the next lines and the library use; what mends them reads the engine's.)
+        let mended = std::mem::replace(&mut inputs.copies, engines);
+        if well && !left {
+            mends(&list, &inputs);
+        }
         let flight = &mut self.air.all[n];
+        flight.keeps.push(Box::new((mend.clone(), mended.clone())));
         flight.pictures.extend(std::iter::once(of.picture).chain(of.over.map(|o| &o.0)).cloned());
         flight.keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone().ok())));
         flight.keeps.append(&mut keeps);
@@ -378,9 +418,12 @@ impl State {
             // SAFETY: an open list of ours behind the one that left them so, and what the library ran behind that; all are kept with it.
             unsafe {
                 generate::turn(&list, &writes, Lie::Written, Lie::Home);
-                generate::turn(&list, &[&pictures.real, &inputs.copies.depth, &inputs.copies.vectors], Lie::Read, Lie::Home);
+                generate::turn(&list, &[&pictures.real, &mended.depth, &mended.vectors], Lie::Read, Lie::Home);
             }
-            self.air.all[n].keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), feature.clone().ok())));
+            if well {
+                mends(&list, &inputs);
+            }
+            self.air.all[n].keeps.push(Box::new((pictures.clone(), inputs.copies.clone(), mended.clone(), mend.clone(), feature.clone().ok())));
             self.air.fly(n, &self.queue)?;
         }
         if let Some(copy) = for_the_bundle {

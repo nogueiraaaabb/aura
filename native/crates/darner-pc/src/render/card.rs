@@ -177,21 +177,14 @@ static IS_SHORT: AtomicBool = AtomicBool::new(false);
 
 /// A frame ended: whether the card's memory is short is looked at anew.
 pub(super) fn look() {
-    IS_SHORT.store(memory_to_fill().is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
+    let figures = memory_to_fill();
+    super::door::look(figures);
+    IS_SHORT.store(figures.is_some_and(|[used, room]| used + limit::SHORT > room), Relaxed);
 }
 
 /// Whether the card's memory is short: what is only kept for the next one who might want it goes back at once then.
 pub(super) fn short() -> bool {
     IS_SHORT.load(Relaxed)
-}
-
-/// What is kept for so long with nothing in it is not wanted any more.
-const KEPT: Duration = Duration::from_secs(5);
-
-/// Whether memory nothing has been in since then goes back to the card. (By the clock and not by frames alone: those are longest when there is not
-/// enough memory.)
-pub(super) fn is_done_with(since: Instant) -> bool {
-    short() || since.elapsed() >= KEPT
 }
 
 /// This memory of the card's is to stay there when there is not enough for everybody. Windows puts away what counts least, and what it put away lies

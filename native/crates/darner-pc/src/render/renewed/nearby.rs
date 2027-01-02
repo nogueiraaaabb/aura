@@ -79,12 +79,14 @@ pub(super) const BEFORE: Before = Before { away: 10.0, kind: OTHER, light: 1.0, 
 pub(super) struct Scene {
     size: [u32; 2],
     read: Vec<Vec<u32>>,
+    /// The camera looks straight down: what faces it is ground.
+    pub(super) from_above: bool,
 }
 
 impl Scene {
     pub(super) fn of(size: [u32; 2], now: impl Fn(u32, u32) -> Now, before: impl Fn(u32, u32) -> Before) -> Scene {
         let count = (size[0] * size[1]) as usize;
-        let mut s = Scene { size, read: READ.iter().map(|&f| vec![0; count * words(f)]).collect() };
+        let mut s = Scene { size, from_above: false, read: READ.iter().map(|&f| vec![0; count * words(f)]).collect() };
         for i in 0..count {
             let (x, y) = (i as u32 % size[0], i as u32 / size[0]);
             let (n, b) = (now(x, y), before(x, y));
@@ -132,7 +134,7 @@ impl Scene {
             bits(&[(104, 1.0), (109, 1.0), (115, 1.0)], 30 * 4),
         ]
         .map(|w| buffer(&w));
-        let camera = bits(&[(2, 1.0), (4, 1.0), (8, 1.0), (12, 1.0), (14, 1000.0), (19, 1.0), (20, 1.0)], 24);
+        let camera = bits(&[(2, 1.0), (4, 1.0), (8, 1.0), (12, if self.from_above { -1.0 } else { 1.0 }), (14, 1000.0), (19, 1.0), (20, 1.0)], 24);
         let exposures = bits(&[(0, 1.0), (1, 1.0)], 4);
         let mut list = vec![0u32; 64];
         LISTED.iter().zip(28..).for_each(|(&entry, at)| list[entry] = at);

@@ -29,6 +29,22 @@ fn shown(each: u32, made: &[Duration]) -> Vec<(u64, One, f64)> {
     all
 }
 
+/// Frames that take a fifth more and less in turn are not hurried over because there are many pictures to each.
+#[test]
+fn uneven_frames_keep_their_many_pictures() {
+    let mut at = 0;
+    let comes: Vec<_> = (0..36).map(|n| { at += [50, 40, 60, 45, 55][n % 5]; ms(at) }).collect();
+    for each in [1, 5] {
+        let all = shown(each, &comes);
+        let from = all.iter().position(|a| a.0 == 10).unwrap();
+        let made = all[from..].iter().filter(|a| a.1 != One::Real).count();
+        let frames = all[from..].iter().filter(|a| a.1 == One::Real).count();
+        let most = all[from..].windows(2).map(|w| w[1].2 - w[0].2).fold(0.0, f64::max);
+        println!("{each}: {made} to {frames} frames, the longest {most:.1} ms");
+        assert!(made * 100 >= frames * each as usize * 97, "{each}: {made} to {frames} frames");
+    }
+}
+
 #[test]
 fn a_frame_s_pictures_come_at_even_steps_and_its_own_last() {
     for each in 0..=3 {
@@ -81,7 +97,7 @@ fn late_pictures_are_left_out_but_never_the_engine_s_own() {
 fn too_many_frames_that_wait_leave_the_oldest_out_and_the_last_is_shown_when_it_is_over() {
     let mut pace = Pace::default();
     (1..=5).for_each(|n| pace.plan(n, 1, n));
-    assert_eq!((pace.waiting().copied().collect::<Vec<_>>(), pace.makes()), (vec![3, 4, 5], true));
+    assert_eq!((pace.waiting().copied().collect::<Vec<_>>(), pace.makes()), (vec![2, 3, 4, 5], true));
     assert_eq!((pace.over(), pace.over()), (Some(5), None));
     assert!(matches!(pace.next(9, Instant::now()), Next::Nothing));
 }
